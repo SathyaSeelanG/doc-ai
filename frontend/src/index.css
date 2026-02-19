@@ -1,0 +1,376 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --background: 0 0% 100%;
+    --foreground: 222.2 47.4% 11.2%;
+
+    --muted: 210 40% 96.1%;
+    --muted-foreground: 215.4 16.3% 46.9%;
+
+    --popover: 0 0% 100%;
+    --popover-foreground: 222.2 47.4% 11.2%;
+
+    --card: 0 0% 100%;
+    --card-foreground: 222.2 47.4% 11.2%;
+
+    --border: 214.3 31.8% 91.4%;
+    --input: 214.3 31.8% 91.4%;
+
+    --primary: 221.2 83.2% 53.3%;
+    --primary-foreground: 0 0% 98%;
+
+    --secondary: 210 40% 96.1%;
+    --secondary-foreground: 222.2 47.4% 11.2%;
+
+    --accent: 210 40% 96.1%;
+    --accent-foreground: 222.2 47.4% 11.2%;
+
+    --destructive: 0 100% 50%;
+    --destructive-foreground: 0 0% 98%;
+
+    --ring: 215 20.2% 65.1%;
+
+    --radius: 0.5rem;
+
+    --sidebar-background: 0 0% 98%;
+    --sidebar-foreground: 240 5.3% 26.1%;
+    --sidebar-primary: 221.2 83.2% 53.3%;
+    --sidebar-primary-foreground: 0 0% 98%;
+    --sidebar-accent: 210 40% 96.1%;
+    --sidebar-accent-foreground: 222.2 47.4% 11.2%;
+    --sidebar-border: 220 13% 91%;
+    --sidebar-ring: 217.2 91.2% 59.8%;
+
+    --toolbar-background: 0 0% 100%;
+    --toolbar-border: 214.3 31.8% 91.4%;
+    --editor-background: 0 0% 100%;
+    --ai-sidebar-background: 0 0% 98%;
+
+    /* Additional custom colors for the new theme */
+    --gradient-start: 262 70% 55%;
+    /* Purple */
+    --gradient-middle: 231 70% 55%;
+    /* Indigo */
+    --gradient-end: 208 100% 46%;
+    /* Blue */
+  }
+
+  .dark {
+    --background: 222.2 84% 4.9%;
+    --foreground: 210 40% 98%;
+
+    --muted: 217.2 32.6% 17.5%;
+    --muted-foreground: 215 20.2% 65.1%;
+
+    --popover: 222.2 84% 4.9%;
+    --popover-foreground: 210 40% 98%;
+
+    --card: 222.2 84% 4.9%;
+    --card-foreground: 210 40% 98%;
+
+    --border: 217.2 32.6% 17.5%;
+    --input: 217.2 32.6% 17.5%;
+
+    --primary: 217.2 91.2% 59.8%;
+    --primary-foreground: 0 0% 98%;
+
+    --secondary: 217.2 32.6% 17.5%;
+    --secondary-foreground: 210 40% 98%;
+
+    --accent: 217.2 32.6% 17.5%;
+    --accent-foreground: 210 40% 98%;
+
+    --destructive: 0 62.8% 30.6%;
+    --destructive-foreground: 0 0% 98%;
+
+    --ring: 217.2 91.2% 59.8%;
+
+    --sidebar-background: 222.2 84% 4.9%;
+    --sidebar-foreground: 210 40% 98%;
+    --sidebar-primary: 217.2 91.2% 59.8%;
+    --sidebar-primary-foreground: 0 0% 98%;
+    --sidebar-accent: 217.2 32.6% 17.5%;
+    --sidebar-accent-foreground: 210 40% 98%;
+    --sidebar-border: 217.2 32.6% 17.5%;
+    --sidebar-ring: 217.2 91.2% 59.8%;
+
+    --toolbar-background: 222.2 84% 4.9%;
+    --toolbar-border: 217.2 32.6% 17.5%;
+    --editor-background: 222.2 84% 4.9%;
+    --ai-sidebar-background: 222.2 84% 4.9%;
+
+    /* Additional custom colors for the new theme */
+    --gradient-start: 262 70% 15%;
+    /* Dark Purple */
+    --gradient-middle: 231 70% 15%;
+    /* Dark Indigo */
+    --gradient-end: 208 100% 10%;
+    /* Dark Blue */
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+
+  body {
+    @apply bg-background text-foreground;
+    @apply font-sans;
+  }
+}
+
+/* TipTap editor styles */
+@layer components {
+  .tiptap {
+    @apply outline-none text-base text-foreground;
+    line-height: 1.7;
+    min-height: 100%;
+  }
+
+  .tiptap p {
+    @apply mb-3;
+  }
+
+  .tiptap h1 {
+    @apply text-3xl font-bold mb-4 mt-6;
+    line-height: 1.2;
+  }
+
+  .tiptap h2 {
+    @apply text-2xl font-semibold mb-3 mt-5;
+    line-height: 1.3;
+  }
+
+  .tiptap h3 {
+    @apply text-xl font-semibold mb-2 mt-4;
+    line-height: 1.4;
+  }
+
+  .tiptap ul,
+  .tiptap ol {
+    @apply pl-6 mb-3;
+  }
+
+  .tiptap ul {
+    list-style-type: disc;
+  }
+
+  .tiptap ol {
+    list-style-type: decimal;
+  }
+
+  .tiptap li {
+    @apply mb-1;
+  }
+
+  .tiptap blockquote {
+    @apply border-l-[3px] border-primary pl-4 ml-0 mb-3 text-muted-foreground italic;
+  }
+
+  .tiptap code {
+    @apply bg-muted px-1.5 py-0.5 rounded text-sm;
+  }
+
+  .tiptap pre {
+    @apply bg-muted p-4 rounded-lg mb-3 overflow-x-auto;
+  }
+
+  .tiptap pre code {
+    @apply bg-transparent p-0;
+  }
+
+  .tiptap hr {
+    @apply border-border my-6;
+  }
+
+  .tiptap table {
+    @apply w-full mb-4 border-collapse;
+  }
+
+  .tiptap th,
+  .tiptap td {
+    @apply border border-border px-3 py-2 text-left;
+  }
+
+  .tiptap th {
+    @apply bg-muted font-semibold;
+  }
+
+  .tiptap img {
+    @apply max-w-full rounded-lg my-3;
+  }
+
+  .tiptap p.is-editor-empty:first-child::before {
+    @apply text-muted-foreground pointer-events-none float-left h-0;
+    content: attr(data-placeholder);
+  }
+
+  /* Columns */
+  .column-list {
+    display: flex;
+    width: 100%;
+    gap: 1.5rem;
+    margin-bottom: 1rem;
+  }
+
+  @media (max-width: 640px) {
+    .column-list {
+      flex-direction: column;
+    }
+  }
+
+  .column {
+    flex: 1;
+    min-width: 0;
+  }
+
+  /* Editor visual aid */
+  .ProseMirror .column {
+    border: 1px dashed hsl(var(--border));
+    border-radius: 0.5rem;
+    padding: 0.75rem;
+  }
+}
+
+/* Page Layout */
+.page-container {
+  background-color: #f3f4f6;
+  /* slate-100 */
+  min-height: calc(100vh - 4rem);
+  padding: 3rem 1rem;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.dark .page-container {
+  background-color: #1a1a1a;
+}
+
+.bg-pattern {
+  background-color: #f3f4f6;
+  background-image: radial-gradient(#d1d5db 0.8px, transparent 0.8px);
+  background-size: 24px 24px;
+}
+
+.dark .bg-pattern {
+  background-color: #0f172a;
+  background-image: radial-gradient(#1e293b 0.8px, transparent 0.8px);
+}
+
+.page {
+  background-color: white;
+  width: 210mm;
+  /* 794px approx */
+  height: 297mm;
+  /* 1123px approx */
+  min-height: 297mm;
+  padding: 25.4mm;
+  box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1);
+  margin-bottom: 2rem;
+  color: black;
+  overflow: hidden;
+  /* Requirement 4 */
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Page Break */
+/* Page Break - Visual Gap */
+
+
+/* Custom premium styles */
+.sidebar-glass {
+  background: rgba(255, 255, 255, 0.7);
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+}
+
+.dark .sidebar-glass {
+  background: rgba(15, 23, 42, 0.7);
+}
+
+.saving-pulse {
+  animation: pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+}
+
+@keyframes pulse {
+
+  0%,
+  100% {
+    opacity: 1;
+  }
+
+  50% {
+    opacity: .5;
+  }
+}
+
+/* Custom Scrollbar for sidebars */
+::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(156, 163, 175, 0.2);
+  border-radius: 10px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(156, 163, 175, 0.5);
+}
+
+@media print {
+  @page {
+    margin: 0;
+  }
+
+  body {
+    background: white;
+  }
+
+  .page-container {
+    padding: 0;
+    background: white;
+    display: block;
+  }
+
+  .page {
+    box-shadow: none;
+    margin: 0;
+    width: 100%;
+    min-height: auto;
+    padding: 25.4mm;
+    break-inside: avoid;
+    break-after: page;
+  }
+
+  /* Hide UI elements */
+  header,
+  footer,
+  aside,
+  .border-b,
+  .border-r,
+  .border-t,
+  button,
+  .toolbar,
+  .tippy-box {
+    display: none !important;
+  }
+
+  .page-break {
+    height: 0;
+    border: none;
+    margin: 0;
+  }
+}

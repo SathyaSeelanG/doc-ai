@@ -1,0 +1,35 @@
+# DocuMate AI Backend - Python Dependencies (Simplified)
+
+# Core Framework
+fastapi==0.109.0
+uvicorn[standard]==0.27.0
+
+# Database
+sqlalchemy==2.0.25
+psycopg2-binary==2.9.9
+alembic==1.13.1
+
+# AI APIs
+groq==0.4.1
+google-genai==0.3.0
+
+# Utilities
+pydantic==2.5.3
+python-multipart==0.0.6
+python-dotenv==1.0.0
+httpx==0.26.0
+Pillow==10.2.0
+aiofiles==23.2.1
+xhtml2pdf==0.2.16
+python-docx==1.1.0
+markdownify==0.11.6
+beautifulsoup4==4.12.3
+qrcode==7.4.2
+
+# RAG / Vector Search
+chromadb==0.4.24
+sentence-transformers==2.7.0
+tiktoken==0.7.0
+
+# SSE streaming
+sse-starlette==2.1.0
