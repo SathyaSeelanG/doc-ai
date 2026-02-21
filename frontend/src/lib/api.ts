@@ -7,6 +7,7 @@ import {
     Document,
     ApiResponse,
     RAGStatus,
+    RAGChatResponse,
     AuditEntry,
     ImageGenerationRequest,
     ImageGenerationResponse,
@@ -22,7 +23,12 @@ import {
     DocumentVersion,
     VersionDetailResponse,
     ExportRequest,
-    ShareResponse
+    ShareResponse,
+    DocumentListItem,
+    HealthCheckResponse,
+    PlannerResponse,
+    ChatTurn,
+    SmartEditResponse,
 } from './types';
 
 class ApiClient {
@@ -84,7 +90,7 @@ class ApiClient {
             headers: {
                 'Content-Type': 'application/json',
             },
-            timeout: 30000, // 30 seconds
+            timeout: 60000, // 60s default — AI calls can be slow on rate-limited tiers
         });
 
         // Response interceptor for error handling
@@ -115,9 +121,12 @@ class ApiClient {
     }
 
     async editDocument(docId: string, html: string, instruction: string, model: string = 'groq'): Promise<EditDocumentResponse> {
+        // AI edit can take 35-40s when Gemini hits rate limits (2 × 15s waits + inference).
+        // Use a per-request timeout that exceeds the backend's worst-case processing time.
         const response = await this.client.post<EditDocumentResponse>(
             API_ENDPOINTS.AI_EDIT_DOCUMENT,
-            { doc_id: docId, html, instruction, model }
+            { doc_id: docId, html, instruction, model },
+            { timeout: 90000 }, // 90s — overrides the 60s default for this long-running call
         );
         return response.data;
     }
@@ -135,11 +144,11 @@ class ApiClient {
     }
 
     // Chat Persistence
-    async getChatHistory(docId: string): Promise<ChatMessage[]> {
+    async getChatHistory(docId: string, limit = 200, offset = 0): Promise<ChatMessage[]> {
         const response = await this.client.get<ChatMessage[]>(
-            API_ENDPOINTS.AI_CHAT_HISTORY(docId)
+            API_ENDPOINTS.AI_CHAT_HISTORY(docId),
+            { params: { limit, offset } },
         );
-        // Ensure timestamp is properly handled if needed, assuming backend sends ISO string
         return response.data;
     }
 
@@ -151,8 +160,8 @@ class ApiClient {
         return response.data;
     }
 
-    async ragChatQuery(docId: string, query: string, topK = 5): Promise<{ answer: string; sources: string[]; chunks_used: number }> {
-        const response = await this.client.post(
+    async ragChatQuery(docId: string, query: string, topK = 5): Promise<RAGChatResponse> {
+        const response = await this.client.post<RAGChatResponse>(
             API_ENDPOINTS.AI_CHAT_QUERY,
             { doc_id: docId, query, top_k: topK }
         );
@@ -168,7 +177,7 @@ class ApiClient {
     }
 
     // Documents
-    async createDocument(data?: { title?: string; prompt?: string }): Promise<ApiResponse<{ document_id: string }>> {
+    async createDocument(data?: { title?: string; prompt?: string; model?: string }): Promise<ApiResponse<{ document_id: string }>> {
         const response = await this.client.post<ApiResponse<{ document_id: string }>>(
             API_ENDPOINTS.DOCUMENTS_CREATE,
             data
@@ -176,8 +185,8 @@ class ApiClient {
         return response.data;
     }
 
-    async listDocuments(): Promise<Array<{ id: string; title: string; created_at: string; updated_at: string; elements_count: number }>> {
-        const response = await this.client.get<Array<{ id: string; title: string; created_at: string; updated_at: string; elements_count: number }>>(
+    async listDocuments(): Promise<DocumentListItem[]> {
+        const response = await this.client.get<DocumentListItem[]>(
             API_ENDPOINTS.DOCUMENTS_LIST
         );
         return response.data;
@@ -202,6 +211,16 @@ class ApiClient {
         const response = await this.client.delete<ApiResponse>(
             API_ENDPOINTS.DOCUMENTS_DELETE(docId)
         );
+        return response.data;
+    }
+
+    async getTrash(): Promise<DocumentListItem[]> {
+        const response = await this.client.get<DocumentListItem[]>(API_ENDPOINTS.DOCUMENTS_TRASH);
+        return response.data;
+    }
+
+    async undeleteDocument(docId: string): Promise<ApiResponse> {
+        const response = await this.client.post<ApiResponse>(API_ENDPOINTS.DOCUMENTS_UNDELETE(docId));
         return response.data;
     }
 
@@ -263,8 +282,42 @@ class ApiClient {
     }
 
     // Health Check
-    async healthCheck(): Promise<any> {
-        const response = await this.client.get(API_ENDPOINTS.HEALTH);
+    async healthCheck(): Promise<HealthCheckResponse> {
+        const response = await this.client.get<HealthCheckResponse>(API_ENDPOINTS.HEALTH);
+        return response.data;
+    }
+
+    async createPlan(instruction: string, model: string = 'groq'): Promise<PlannerResponse> {
+        const response = await this.client.post<PlannerResponse>(
+            API_ENDPOINTS.AI_PLANNER_CREATE,
+            { instruction, model }
+        );
+        return response.data;
+    }
+
+    async smartEditDocument(
+        docId: string,
+        html: string,
+        instruction: string,
+        model: string,
+        chatHistory: ChatTurn[],
+        context: { cursorPage: number; totalPages: number; selectionText: string },
+        signal?: AbortSignal,
+    ): Promise<SmartEditResponse> {
+        const response = await this.client.post<SmartEditResponse>(
+            API_ENDPOINTS.AI_SMART_EDIT,
+            {
+                doc_id: docId,
+                html,
+                instruction,
+                model,
+                chat_history: chatHistory,
+                cursor_page: context.cursorPage,
+                total_pages: context.totalPages,
+                selection_text: context.selectionText,
+            },
+            { timeout: 90000, signal },
+        );
         return response.data;
     }
 }

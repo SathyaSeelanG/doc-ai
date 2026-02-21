@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 from typing import List, Optional, Dict, Any, Literal
 from datetime import datetime
 
@@ -22,8 +22,9 @@ class Document(BaseModel):
 
 class CreateDocumentRequest(BaseModel):
     """Request to create a new document"""
-    title: Optional[str] = "Untitled Document"
-    prompt: Optional[str] = None
+    title: Optional[str] = Field(default="Untitled Document", max_length=255)
+    prompt: Optional[str] = Field(default=None, max_length=5000)
+    model: Optional[Literal["groq", "gemini-flash", "gemini-pro"]] = "groq"
 
 # RAG Pipeline Models
 class DocumentChunk(BaseModel):
@@ -46,10 +47,10 @@ class CommandRequest(BaseModel):
 
 class EditDocumentRequest(BaseModel):
     """Request to edit full document layout/content via AI"""
-    doc_id: str
-    html: str
-    instruction: str
-    model: Optional[str] = "groq"  # "groq" | "gemini-flash" | "gemini-pro"
+    doc_id: str = Field(..., min_length=1, max_length=100)
+    html: str = Field(..., max_length=500_000)
+    instruction: str = Field(..., min_length=1, max_length=2000)
+    model: Optional[Literal["groq", "gemini-flash", "gemini-pro"]] = "groq"
 
 class EditDocumentResponse(BaseModel):
     html: str
@@ -66,13 +67,13 @@ class EditInstruction(BaseModel):
 
 class GenerateContentRequest(BaseModel):
     """Request to generate document content"""
-    topic: str
-    action: str = "write"
-    tone: str = "professional"
-    count: int = 1
-    doc_type: str = "document"
-    context: Optional[str] = None
-    doc_id: Optional[str] = None
+    topic: str = Field(..., min_length=1, max_length=500)
+    action: str = Field(default="write", max_length=50)
+    tone: str = Field(default="professional", max_length=50)
+    count: int = Field(default=1, ge=1, le=20)
+    doc_type: str = Field(default="document", max_length=50)
+    context: Optional[str] = Field(default=None, max_length=5000)
+    doc_id: Optional[str] = Field(default=None, max_length=100)
 
 class GenerateContentResponse(BaseModel):
     """Response from content generation"""
@@ -82,10 +83,10 @@ class GenerateContentResponse(BaseModel):
 # Image Generation Models
 class ImageGenerationRequest(BaseModel):
     """Request to generate an image"""
-    prompt: str
-    doc_id: str
-    element_id: Optional[str] = None
-    resolution: str = "1024x1024"
+    prompt: str = Field(..., min_length=1, max_length=1000)
+    doc_id: str = Field(..., min_length=1, max_length=100)
+    element_id: Optional[str] = Field(default=None, max_length=100)
+    resolution: str = Field(default="1024x1024", max_length=20)
 
 class ImageGenerationResponse(BaseModel):
     """Response from image generation"""
@@ -132,9 +133,9 @@ class AnalysisData(BaseModel):
 
 class DocumentAnalysisRequest(BaseModel):
     """Request to analyze a document"""
-    doc_id: str
-    html: str
-    instruction: str
+    doc_id: str = Field(..., min_length=1, max_length=100)
+    html: str = Field(..., max_length=500_000)
+    instruction: str = Field(..., min_length=1, max_length=2000)
 
 class DocumentAnalysisResponse(BaseModel):
     """Response from document analysis"""
@@ -166,11 +167,11 @@ class ResearchResult(BaseModel):
 
 class ResearchTaskRequest(BaseModel):
     """Request for AI research or fact-checking"""
-    doc_id: str
-    html: str
-    instruction: str
-    target_text: Optional[str] = None
-    citation_style: str = "APA"
+    doc_id: str = Field(..., min_length=1, max_length=100)
+    html: str = Field(..., max_length=500_000)
+    instruction: str = Field(..., min_length=1, max_length=2000)
+    target_text: Optional[str] = Field(default=None, max_length=5000)
+    citation_style: str = Field(default="APA", max_length=20)
 
 class ResearchTaskResponse(BaseModel):
     """Response from research task"""
@@ -242,6 +243,7 @@ class DocumentVersionResponse(BaseModel):
     doc_id: str
     title: Optional[str]
     created_at: datetime
+    version_number: Optional[int] = None
 
 class VersionDetailResponse(DocumentVersionResponse):
     """Detailed version with content"""
@@ -261,3 +263,81 @@ class ShareResponse(BaseModel):
     link: str
     qr_code: str
     expires_at: Optional[datetime] = None
+
+# Planner Models
+class PlannerRequest(BaseModel):
+    """Request to create an execution plan"""
+    instruction: str = Field(..., min_length=1, max_length=2000)
+    model: Optional[Literal["groq", "gemini-flash", "gemini-pro"]] = "groq"
+
+class PlanStep(BaseModel):
+    """Single step in an execution plan"""
+    id: int
+    action: str
+    description: str
+    params: Optional[Dict[str, Any]] = None
+
+class PlannerResponse(BaseModel):
+    """Response with the generated plan"""
+    goal: str
+    steps: List[PlanStep]
+
+
+# Smart Edit Models (LLM-only universal document control)
+class ChatTurn(BaseModel):
+    """Single turn in conversation history"""
+    role: str  # "user" | "assistant"
+    content: str
+
+
+class PageOperation(BaseModel):
+    """Structural page change returned by LLM (no content generated)"""
+    action: str  # "add_pages" | "delete_page" | "insert_page" | "move_page"
+    count: Optional[int] = None          # add_pages: how many
+    page_number: Optional[int] = None   # delete_page: 1-based page to remove
+    after_page: Optional[int] = None    # insert_page: insert after this 1-based page
+    from_page: Optional[int] = None     # move_page: source
+    to_page: Optional[int] = None       # move_page: destination
+    content_hint: Optional[str] = None  # "blank"
+
+
+class SmartEditRequest(BaseModel):
+    """Universal LLM-only document edit request"""
+    doc_id: str = Field(..., min_length=1, max_length=100)
+    html: str = Field(..., max_length=500_000)
+    instruction: str = Field(..., min_length=1, max_length=2000)
+    model: Literal["groq", "gemini-flash", "gemini-pro"] = "groq"
+    chat_history: List[ChatTurn] = []   # last 5-10 turns for multi-turn context
+    cursor_page: int = Field(default=1, ge=1)
+    total_pages: int = Field(default=1, ge=1)
+    selection_text: str = Field(default="", max_length=5000)
+
+
+class SmartEditResponse(BaseModel):
+    """LLM decision: what to do with the document"""
+    action_type: str      # "html_update" | "page_operation" | "answer" | "clarify"
+    html: Optional[str] = None
+    page_operation: Optional[PageOperation] = None
+    insert_mode: str = "replace"
+    target_page_index: Optional[int] = None
+    page_settings: Optional[Dict[str, Any]] = None
+    message: str = "Done."
+    answer: Optional[str] = None
+    append_mode: bool = False
+
+
+class SmartEditLLMResponse(BaseModel):
+    """Strict validation of the raw JSON returned by the LLM for smart_edit_document.
+
+    Using Literal for action_type catches hallucinated or mis-cased values immediately
+    rather than propagating them silently through the downstream logic.
+    Falls back to a graceful 'answer' response on ValidationError.
+    """
+    action_type: Literal["html_update", "page_operation", "answer", "clarify"] = "answer"
+    html: Optional[str] = None
+    page_operation: Optional[Dict[str, Any]] = None
+    insert_mode: str = "replace"
+    target_page_index: Optional[int] = None
+    page_settings: Optional[Dict[str, Any]] = None
+    message: str = "Done."
+    answer: Optional[str] = None

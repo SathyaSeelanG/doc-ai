@@ -56,6 +56,21 @@
     /* Indigo */
     --gradient-end: 208 100% 46%;
     /* Blue */
+
+    /* ── Editor element color tokens (overridden in .dark) ── */
+    --editor-th-bg: #1e293b;
+    --editor-th-color: #ffffff;
+    --editor-table-border: #d1d5db;
+    --editor-code-bg: #0f172a;
+    --editor-code-color: #e2e8f0;
+    --editor-code-border: #1e293b;
+    --editor-inline-code-bg: #1e293b;
+    --editor-inline-code-color: #e2e8f0;
+    --editor-blockquote-border: #6366f1;
+    --editor-blockquote-bg: #f5f3ff;
+    --editor-blockquote-color: #4a5568;
+    --editor-link-color: #4f46e5;
+    --editor-link-hover: #3730a3;
   }
 
   .dark {
@@ -109,6 +124,21 @@
     /* Dark Indigo */
     --gradient-end: 208 100% 10%;
     /* Dark Blue */
+
+    /* ── Editor element color tokens — dark overrides ── */
+    --editor-th-bg: #334155;
+    --editor-th-color: #f1f5f9;
+    --editor-table-border: #475569;
+    --editor-code-bg: #1e293b;
+    --editor-code-color: #e2e8f0;
+    --editor-code-border: #334155;
+    --editor-inline-code-bg: #1e293b;
+    --editor-inline-code-color: #93c5fd;
+    --editor-blockquote-border: #818cf8;
+    --editor-blockquote-bg: #1e1b4b;
+    --editor-blockquote-color: #c7d2fe;
+    --editor-link-color: #818cf8;
+    --editor-link-hover: #a5b4fc;
   }
 }
 
@@ -123,7 +153,10 @@
   }
 }
 
-/* TipTap editor styles */
+/* TipTap editor styles
+   All rules use both .tiptap and .content selectors.
+   .tiptap  = the ProseMirror contenteditable root
+   .content = NodeViewContent wrapper inside PageNodeView */
 @layer components {
   .tiptap {
     @apply outline-none text-base text-foreground;
@@ -131,73 +164,174 @@
     min-height: 100%;
   }
 
-  .tiptap p {
+  /* ── Paragraphs ── */
+  .tiptap p,
+  .content p {
     @apply mb-3;
+    line-height: 1.7;
   }
 
-  .tiptap h1 {
+  /* ── Headings ── */
+  .tiptap h1,
+  .content h1 {
     @apply text-3xl font-bold mb-4 mt-6;
     line-height: 1.2;
   }
 
-  .tiptap h2 {
+  .tiptap h2,
+  .content h2 {
     @apply text-2xl font-semibold mb-3 mt-5;
     line-height: 1.3;
   }
 
-  .tiptap h3 {
+  .tiptap h3,
+  .content h3 {
     @apply text-xl font-semibold mb-2 mt-4;
     line-height: 1.4;
   }
 
+  .tiptap h4,
+  .content h4 {
+    @apply text-lg font-semibold mb-2 mt-3;
+  }
+
+  .tiptap h5,
+  .tiptap h6,
+  .content h5,
+  .content h6 {
+    @apply text-base font-semibold mb-1 mt-2;
+  }
+
+  /* ── Lists ── */
   .tiptap ul,
-  .tiptap ol {
+  .tiptap ol,
+  .content ul,
+  .content ol {
     @apply pl-6 mb-3;
   }
 
-  .tiptap ul {
+  .tiptap ul,
+  .content ul {
     list-style-type: disc;
   }
 
-  .tiptap ol {
+  .tiptap ol,
+  .content ol {
     list-style-type: decimal;
   }
 
-  .tiptap li {
+  .tiptap li,
+  .content li {
     @apply mb-1;
+    line-height: 1.7;
   }
 
-  .tiptap blockquote {
-    @apply border-l-[3px] border-primary pl-4 ml-0 mb-3 text-muted-foreground italic;
+  .tiptap li > ul,
+  .tiptap li > ol,
+  .content li > ul,
+  .content li > ol {
+    @apply mt-1 mb-0;
   }
 
-  .tiptap code {
-    @apply bg-muted px-1.5 py-0.5 rounded text-sm;
+  /* ── Blockquote ── */
+  .tiptap blockquote,
+  .content blockquote {
+    border-left: 4px solid var(--editor-blockquote-border);
+    background: var(--editor-blockquote-bg);
+    @apply pl-4 pr-3 py-2 ml-0 mb-3 italic rounded-r-md;
+    color: var(--editor-blockquote-color);
   }
 
-  .tiptap pre {
-    @apply bg-muted p-4 rounded-lg mb-3 overflow-x-auto;
+  /* ── Inline code ── */
+  .tiptap code,
+  .content code {
+    background: var(--editor-inline-code-bg);
+    color: var(--editor-inline-code-color);
+    @apply px-1.5 py-0.5 rounded text-sm font-mono;
   }
 
-  .tiptap pre code {
-    @apply bg-transparent p-0;
+  /* ── Code blocks ── */
+  .tiptap pre,
+  .content pre {
+    background: var(--editor-code-bg);
+    color: var(--editor-code-color);
+    @apply p-4 rounded-lg mb-4 overflow-x-auto;
+    font-family: 'Courier New', Courier, monospace;
+    font-size: 0.9em;
+    line-height: 1.6;
+    border: 1px solid var(--editor-code-border);
   }
 
+  .tiptap pre code,
+  .content pre code {
+    background: transparent;
+    color: inherit;
+    @apply p-0 text-sm;
+  }
+
+  /* ── Horizontal rule ── */
   .tiptap hr {
     @apply border-border my-6;
   }
 
-  .tiptap table {
-    @apply w-full mb-4 border-collapse;
+  /* ── Links ── */
+  .tiptap a,
+  .content a {
+    color: var(--editor-link-color);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+
+  .tiptap a:hover,
+  .content a:hover {
+    color: var(--editor-link-hover);
+  }
+
+  /* ── Images ── */
+  .tiptap img,
+  .content img {
+    @apply max-w-full rounded-lg my-3;
+    display: block;
+    height: auto;
+  }
+
+  /* ── Table styles ──────────────────────────────────────────────────────────
+     NOTE: overflow-hidden MUST NOT be applied on border-collapse tables —
+     it clips the outermost cell borders, making the table appear borderless.
+     Use both .tiptap and .content selectors to cover PageNodeView rendering. */
+  .tiptap table,
+  .content table {
+    @apply w-full mb-4;
+    border-collapse: collapse !important;
+    border: 1px solid var(--editor-table-border);
   }
 
   .tiptap th,
-  .tiptap td {
-    @apply border border-border px-3 py-2 text-left;
+  .tiptap td,
+  .content th,
+  .content td {
+    @apply px-3 py-2 text-left relative;
+    border: 1px solid var(--editor-table-border) !important;
+    min-width: 1em;
   }
 
-  .tiptap th {
-    @apply bg-muted font-semibold;
+  /* Default header style — overridden when TableHeader preserves inline background-color */
+  .tiptap th,
+  .content th {
+    @apply font-semibold;
+    background-color: var(--editor-th-bg);
+    color: var(--editor-th-color);
+  }
+
+  .tiptap tr:hover td,
+  .content tr:hover td {
+    @apply bg-muted/30 transition-colors;
+  }
+
+  /* Table resize wrapper — allow horizontal scroll without clipping borders */
+  .tableWrapper {
+    overflow-x: auto;
+    margin: 1rem 0;
   }
 
   .tiptap img {
@@ -264,20 +398,28 @@
 
 .page {
   background-color: white;
-  width: 210mm;
-  /* 794px approx */
-  height: 297mm;
-  /* 1123px approx */
-  min-height: 297mm;
+  /* Width and height are determined by data-page-size (see rules below) */
   padding: 25.4mm;
   box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1);
   margin-bottom: 2rem;
   color: black;
-  overflow: hidden;
-  /* Requirement 4 */
+  overflow: visible;
   position: relative;
   display: flex;
   flex-direction: column;
+  page-break-inside: avoid;
+}
+
+/* ── Page size variants — driven by data-page-size attribute on NodeViewWrapper ── */
+.page[data-page-size="a4"],
+.page:not([data-page-size]) {
+  width: 210mm;
+  min-height: 297mm;
+}
+
+.page[data-page-size="letter"] {
+  width: 215.9mm;
+  min-height: 279.4mm;
 }
 
 /* Page Break */
@@ -346,13 +488,19 @@
   }
 
   .page {
-    box-shadow: none;
-    margin: 0;
-    width: 100%;
+    box-shadow: none !important;
+    margin: 0 !important;
+    width: 100% !important;
     min-height: auto;
     padding: 25.4mm;
     break-inside: avoid;
+    page-break-after: always;
     break-after: page;
+  }
+
+  .page:last-child {
+    page-break-after: avoid;
+    break-after: avoid;
   }
 
   /* Hide UI elements */
@@ -364,7 +512,8 @@
   .border-t,
   button,
   .toolbar,
-  .tippy-box {
+  .tippy-box,
+  [data-print-hide] {
     display: none !important;
   }
 

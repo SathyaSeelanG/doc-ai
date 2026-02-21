@@ -8,19 +8,19 @@ import { Table } from '@tiptap/extension-table';
 import { TableRow } from '@tiptap/extension-table-row';
 import { TableCell } from '@tiptap/extension-table-cell';
 import { TableHeader } from '@tiptap/extension-table-header';
-import { ImageResize } from '../extensions/ImageResize';
+import { ImageResize } from '@/extensions/ImageResize';
 import { Placeholder } from '@tiptap/extension-placeholder';
 import { Color } from '@tiptap/extension-color';
-import { ColumnList, Column } from '../extensions/MultiColumn';
+import { ColumnList, Column } from '@/extensions/MultiColumn';
 import BulletList from '@tiptap/extension-bullet-list';
 import OrderedList from '@tiptap/extension-ordered-list';
-import { Shape } from '../extensions/Shape';
+import { Shape } from '@/extensions/Shape';
 import CodeBlock from '@tiptap/extension-code-block';
-import { ChartExtension } from '../extensions/Chart';
-import { PageBreak } from '../extensions/PageBreak';
-import { Doc } from '../extensions/Doc';
-import { Page } from '../extensions/Page';
-import { PageNodeView } from '../extensions/PageNodeView';
+import { ChartExtension } from '@/extensions/Chart';
+import { PageBreak } from '@/extensions/PageBreak';
+import { Doc } from '@/extensions/Doc';
+import { Page } from '@/extensions/Page';
+import { PageNodeView } from '@/extensions/PageNodeView';
 import { ReactNodeViewRenderer } from '@tiptap/react';
 import { TextStyle } from '@tiptap/extension-text-style';
 import Highlight from '@tiptap/extension-highlight';
@@ -31,10 +31,11 @@ import { Subscript } from '@tiptap/extension-subscript';
 import { Superscript } from '@tiptap/extension-superscript';
 import { TaskList } from '@tiptap/extension-task-list';
 import { TaskItem } from '@tiptap/extension-task-item';
-import { FontSize } from '../extensions/FontSize';
-import { LineHeight } from '../extensions/LineHeight';
-import { Signature } from '../extensions/Signature';
+import { FontSize } from '@/extensions/FontSize';
+import { LineHeight } from '@/extensions/LineHeight';
+import { Signature } from '@/extensions/Signature';
 import { useDocumentStore } from '@/stores/documentStore';
+import { useEditorStore } from '@/stores/editorStore';
 import { toast } from 'sonner';
 import { apiClient } from '@/lib/api';
 import { useEffect, useState } from 'react';
@@ -44,20 +45,20 @@ import {
     ResizablePanelGroup,
 } from "@/components/ui/resizable";
 import { EditorToolbar } from './EditorToolbar';
-import { FindReplaceDialog } from './FindReplaceDialog';
-import { AISidebar } from './AISidebar';
-import { PageSetupDialog } from './PageSetupDialog';
-import { SlashCommand, suggestionOptions } from '../extensions/SlashCommand';
-import { Indent } from '../extensions/Indent';
-import { ExportDialog } from './ExportDialog';
-import { VersionHistoryDialog } from './VersionHistoryDialog';
-import { ShareDialog } from './ShareDialog';
+import { FindReplaceDialog } from '@/components/dialogs/FindReplaceDialog';
+import { AISidebar } from '@/components/layout/AISidebar';
+import { PageSetupDialog } from '@/components/dialogs/PageSetupDialog';
+import { SlashCommand, suggestionOptions } from '@/extensions/SlashCommand';
+import { Indent } from '@/extensions/Indent';
+import { ExportDialog } from '@/components/dialogs/ExportDialog';
+import { VersionHistoryDialog } from '@/components/dialogs/VersionHistoryDialog';
+import { ShareDialog } from '@/components/dialogs/ShareDialog';
 import { Sparkles } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { FloatingAIToolbar } from './FloatingAIToolbar';
 import { DocumentOutline } from './DocumentOutline';
-import { KeyboardShortcutsDialog } from './KeyboardShortcutsDialog';
+import { KeyboardShortcutsDialog } from '@/components/dialogs/KeyboardShortcutsDialog';
 import { EditorStatusBar } from './EditorStatusBar';
 
 // ── Custom hooks ──────────────────────────────────────────────────────────────
@@ -79,41 +80,15 @@ export function DocumentEditor() {
     } = useDocumentStore();
 
     const [isFindReplaceOpen, setIsFindReplaceOpen] = useState(false);
-    const [isAISidebarOpen,   setIsAISidebarOpen]   = useState(false);
-    const [isPageSetupOpen,   setIsPageSetupOpen]   = useState(false);
-    const [isExportOpen,      setIsExportOpen]      = useState(false);
-    const [isHistoryOpen,     setIsHistoryOpen]     = useState(false);
-    const [isShareOpen,       setIsShareOpen]       = useState(false);
-    const [isFocusMode,       setIsFocusMode]       = useState(false);
-    const [isOutlineOpen,     setIsOutlineOpen]     = useState(false);
-    const [isShortcutsOpen,   setIsShortcutsOpen]   = useState(false);
-
-    // ── Custom event bus (toolbar buttons → dialogs) ──────────────────────────
-    useEffect(() => {
-        const handleOpenPageSetup = () => setIsPageSetupOpen(true);
-        const handleOpenExport    = () => setIsExportOpen(true);
-        const handleOpenHistory   = () => setIsHistoryOpen(true);
-        const handleOpenShare     = () => setIsShareOpen(true);
-        const handleToggleAI = (e?: Event) => {
-            const detail = (e as CustomEvent)?.detail;
-            if (detail?.instruction) setIsAISidebarOpen(true);
-            else setIsAISidebarOpen(prev => !prev);
-        };
-
-        window.addEventListener('open-page-setup',   handleOpenPageSetup);
-        window.addEventListener('open-export',        handleOpenExport);
-        window.addEventListener('open-history',       handleOpenHistory);
-        window.addEventListener('open-share',         handleOpenShare);
-        window.addEventListener('toggle-ai-sidebar',  handleToggleAI);
-
-        return () => {
-            window.removeEventListener('open-page-setup',   handleOpenPageSetup);
-            window.removeEventListener('open-export',        handleOpenExport);
-            window.removeEventListener('open-history',       handleOpenHistory);
-            window.removeEventListener('open-share',         handleOpenShare);
-            window.removeEventListener('toggle-ai-sidebar',  handleToggleAI);
-        };
-    }, []);
+    const [isPageSetupOpen, setIsPageSetupOpen] = useState(false);
+    const [isExportOpen, setIsExportOpen] = useState(false);
+    const [isHistoryOpen, setIsHistoryOpen] = useState(false);
+    const [isShareOpen, setIsShareOpen] = useState(false);
+    const [isFocusMode, setIsFocusMode] = useState(false);
+    const [isOutlineOpen, setIsOutlineOpen] = useState(false);
+    const [isShortcutsOpen, setIsShortcutsOpen] = useState(false);
+    // ── Editor store — AI sidebar visibility, toolbar & pending signals ─────────
+    const { isSidebarOpen, setSidebarOpen, toggleSidebar, pendingRawHtml, setPendingRawHtml, isToolbarOpen } = useEditorStore();
 
     // ── Editor initialisation ─────────────────────────────────────────────────
     const editor = useEditor({
@@ -181,7 +156,27 @@ export function DocumentEditor() {
                     };
                 },
             }),
-            TableHeader,
+            TableHeader.extend({
+                addAttributes() {
+                    return {
+                        ...this.parent?.(),
+                        backgroundColor: {
+                            default: null,
+                            parseHTML: el => (el as HTMLElement).style.backgroundColor || null,
+                            renderHTML: attrs => attrs.backgroundColor
+                                ? { style: `background-color: ${attrs.backgroundColor}` }
+                                : {},
+                        },
+                        color: {
+                            default: null,
+                            parseHTML: el => (el as HTMLElement).style.color || null,
+                            renderHTML: attrs => attrs.color
+                                ? { style: `color: ${attrs.color}` }
+                                : {},
+                        },
+                    };
+                },
+            }),
             ImageResize.configure({ inline: true, allowBase64: true }),
             Placeholder.configure({ placeholder: 'Start typing your document... (Try typing "/" for commands)' }),
             SlashCommand.configure({ suggestion: suggestionOptions }),
@@ -214,13 +209,48 @@ export function DocumentEditor() {
         },
     });
 
-    // Sync store → editor when not focused
+    // Sync store → editor when documentJson changes externally (e.g. undo/redo from store)
+    // Deferred via rAF so it runs outside React's commit phase — prevents the
+    // "flushSync called from inside a lifecycle method" warning from TipTap's ReactNodeView.
     useEffect(() => {
         if (!editor || editor.isFocused) return;
         if (JSON.stringify(editor.getJSON()) !== JSON.stringify(documentJson)) {
-            editor.commands.setContent(documentJson, { emitUpdate: false });
+            const raf = requestAnimationFrame(() => {
+                if (!editor.isDestroyed) {
+                    editor.commands.setContent(documentJson, { emitUpdate: false });
+                }
+            });
+            return () => cancelAnimationFrame(raf);
         }
     }, [documentJson, editor]);
+
+    // ── Raw HTML injection (from AI content generator) ─────────────────────────
+    // documentStore.loadDocument() sets pendingRawHtml in editorStore when content
+    // is raw HTML. We watch it here and clear it once processed.
+    useEffect(() => {
+        if (!editor || !pendingRawHtml) return;
+
+        // The AI generates sections separated by <hr class="page-break">.
+        // TipTap's Page extension only recognises <div class="page" data-type="page">.
+        // We split on page-break markers and wrap each chunk in a page div so
+        // every section becomes its own Page node with correct formatting.
+        const pages = pendingRawHtml
+            .split(/<hr[^>]*class=["'][^"']*page-break[^"']*["'][^>]*\/?>/i)
+            .map(chunk => chunk.trim())
+            .filter(chunk => chunk.length > 0);
+
+        const wrappedHtml = pages.length > 0
+            ? pages.map(p => `<div class="page" data-type="page">${p}</div>`).join('')
+            : `<div class="page" data-type="page">${pendingRawHtml}</div>`;
+
+        const fullHtml = `<div>${wrappedHtml}</div>`;
+
+        editor.commands.setContent(fullHtml, { emitUpdate: false });
+        // Push parsed JSON to store so auto-save picks it up
+        setDocumentJson(editor.getJSON(), false);
+        // Clear the signal
+        setPendingRawHtml(null);
+    }, [editor, pendingRawHtml, setDocumentJson, setPendingRawHtml]);
 
     // ── Hooks ─────────────────────────────────────────────────────────────────
     useFontLoader();
@@ -228,11 +258,11 @@ export function DocumentEditor() {
     const { lastSaved } = useAutoSave({ documentId, documentJson, pageSettings, saveToBackend });
     const { currentPage, totalPages } = usePagination(editor, documentJson);
     useKeyboardShortcuts({
-        onFindReplace:    () => setIsFindReplaceOpen(prev => !prev),
-        onAIToggle:       () => setIsAISidebarOpen(prev => !prev),
-        onFocusMode:      () => setIsFocusMode(prev => !prev),
-        onOutlineToggle:  () => setIsOutlineOpen(prev => !prev),
-        onShortcutsHelp:  () => setIsShortcutsOpen(true),
+        onFindReplace: () => setIsFindReplaceOpen(prev => !prev),
+        onAIToggle: () => toggleSidebar(),
+        onFocusMode: () => setIsFocusMode(prev => !prev),
+        onOutlineToggle: () => setIsOutlineOpen(prev => !prev),
+        onShortcutsHelp: () => setIsShortcutsOpen(true),
     });
 
     // ── Helpers ───────────────────────────────────────────────────────────────
@@ -252,12 +282,12 @@ export function DocumentEditor() {
 
     return (
         <div className="flex flex-col h-full relative">
-            {/* Toolbar — hidden in focus mode */}
-            {!isFocusMode && (
+            {/* Toolbar — toggled via header button, hidden in focus mode */}
+            {!isFocusMode && isToolbarOpen && (
                 <EditorToolbar
                     editor={editor}
                     onFindToggle={() => setIsFindReplaceOpen(prev => !prev)}
-                    onAIToggle={() => setIsAISidebarOpen(prev => !prev)}
+                    onAIToggle={() => toggleSidebar()}
                     onPageSetup={() => setIsPageSetupOpen(true)}
                     onExport={() => setIsExportOpen(true)}
                     onShare={() => setIsShareOpen(true)}
@@ -276,11 +306,11 @@ export function DocumentEditor() {
             )}
 
             {/* Dialogs */}
-            <ExportDialog         isOpen={isExportOpen}      onClose={() => setIsExportOpen(false)}      editor={editor} />
-            <VersionHistoryDialog isOpen={isHistoryOpen}     onClose={() => setIsHistoryOpen(false)} />
-            <ShareDialog          isOpen={isShareOpen}       onClose={() => setIsShareOpen(false)} />
-            <PageSetupDialog      isOpen={isPageSetupOpen}   onClose={() => setIsPageSetupOpen(false)} />
-            <FindReplaceDialog       editor={editor} isOpen={isFindReplaceOpen} onClose={() => setIsFindReplaceOpen(false)} />
+            <ExportDialog isOpen={isExportOpen} onClose={() => setIsExportOpen(false)} editor={editor} />
+            <VersionHistoryDialog isOpen={isHistoryOpen} onClose={() => setIsHistoryOpen(false)} />
+            <ShareDialog isOpen={isShareOpen} onClose={() => setIsShareOpen(false)} />
+            <PageSetupDialog isOpen={isPageSetupOpen} onClose={() => setIsPageSetupOpen(false)} />
+            <FindReplaceDialog editor={editor} isOpen={isFindReplaceOpen} onClose={() => setIsFindReplaceOpen(false)} />
             <KeyboardShortcutsDialog open={isShortcutsOpen} onOpenChange={setIsShortcutsOpen} />
 
             {/* Main resizable layout */}
@@ -293,7 +323,7 @@ export function DocumentEditor() {
                 )}
                 {isOutlineOpen && <ResizableHandle />}
 
-                <ResizablePanel defaultSize={isAISidebarOpen ? 72 : 100} minSize={50}>
+                <ResizablePanel defaultSize={isSidebarOpen ? 72 : 100} minSize={50}>
                     <div className={cn(
                         "h-full flex flex-col overflow-auto relative page-container bg-pattern",
                         isFocusMode
@@ -305,7 +335,6 @@ export function DocumentEditor() {
                                 {/* Selection bubble menu */}
                                 <BubbleMenu
                                     editor={editor}
-                                    tippyOptions={{ duration: 100 }}
                                     className="flex items-center bg-white border border-slate-200 rounded-lg shadow-xl p-1 gap-0.5 animate-in fade-in zoom-in-95 duration-200 z-[100]"
                                 >
                                     <Button variant="ghost" size="sm"
@@ -328,7 +357,15 @@ export function DocumentEditor() {
                                     </Button>
                                     <div className="w-px h-4 bg-slate-200 mx-1" />
                                     <Button variant="ghost" size="sm"
-                                        onClick={() => setIsAISidebarOpen(true)}
+                                        onClick={() => {
+                                            const { from, to, empty } = editor.state.selection;
+                                            const text = empty ? '' : editor.state.doc.textBetween(from, to, ' ');
+                                            const instruction = text ? `/edit ${text} ` : '';
+                                            setSidebarOpen(true);
+                                            if (instruction) {
+                                                useEditorStore.getState().setPendingSidebarInstruction(instruction);
+                                            }
+                                        }}
                                         className="h-7 px-2 text-[9px] font-black uppercase tracking-widest text-indigo-600 hover:bg-slate-50 flex items-center gap-1.5">
                                         <Sparkles className="h-3 w-3" />
                                         Ask AI
@@ -343,18 +380,18 @@ export function DocumentEditor() {
                     </div>
                 </ResizablePanel>
 
-                {isAISidebarOpen && (
+                {isSidebarOpen && (
                     <>
                         <ResizableHandle withHandle />
                         <ResizablePanel
                             defaultSize={28}
                             minSize={20}
                             maxSize={50}
-                            onCollapse={() => setIsAISidebarOpen(false)}
+                            onCollapse={() => setSidebarOpen(false)}
                         >
                             <AISidebar
-                                isOpen={isAISidebarOpen}
-                                onClose={() => setIsAISidebarOpen(false)}
+                                isOpen={isSidebarOpen}
+                                onClose={() => setSidebarOpen(false)}
                                 editor={editor}
                             />
                         </ResizablePanel>
@@ -364,33 +401,6 @@ export function DocumentEditor() {
 
             {/* Status Bar */}
             <EditorStatusBar editor={editor} lastSaved={lastSaved} />
-            <div className="px-3 py-1 border-t text-[10px] text-muted-foreground bg-muted/20 flex justify-between items-center print:hidden">
-                <span className="font-medium">Page {currentPage} of {totalPages}</span>
-                <div className="flex gap-2 items-center">
-                    <Button
-                        variant="outline"
-                        size="sm"
-                        className="h-6 text-[10px] border-purple-200 hover:bg-purple-50 hover:text-purple-700"
-                        onClick={async () => {
-                            if (!editor || !documentId) return;
-                            toast.promise(async () => {
-                                const response = await apiClient.editDocument(
-                                    documentId,
-                                    editor.getHTML(),
-                                    "Polish this entire document for professional tone, better flow, clarity, and correct any grammar/spelling issues while preserving the overall structure."
-                                );
-                                if (response.html) editor.commands.setContent(response.html);
-                            }, {
-                                loading: 'AI is polishing your document...',
-                                success: 'Document polished!',
-                                error: 'Failed to polish document',
-                            });
-                        }}
-                    >
-                        <Sparkles className="w-3 h-3 mr-1" /> AI Polish
-                    </Button>
-                </div>
-            </div>
         </div>
     );
 }

@@ -1,8 +1,8 @@
 import { useState, useEffect } from 'react';
 import { Editor } from '@tiptap/react';
-import { X, ChevronUp, ChevronDown, Search, ArrowLeftRight } from 'lucide-react';
-import { Button } from './ui/button';
-import { Input } from './ui/input';
+import { Search, X, ChevronUp, ChevronDown, Replace, ReplaceAll } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 
 interface FindReplaceDialogProps {
     editor: Editor;

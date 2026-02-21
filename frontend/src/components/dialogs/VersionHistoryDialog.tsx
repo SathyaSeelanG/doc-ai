@@ -6,9 +6,9 @@ import {
     DialogHeader,
     DialogTitle,
     DialogDescription,
-} from './ui/dialog';
-import { Button } from './ui/button';
-import { ScrollArea } from './ui/scroll-area';
+} from '@/components/ui/dialog';
+import { Button } from '@/components/ui/button';
+import { ScrollArea } from '@/components/ui/scroll-area';
 import {
     Clock,
     RotateCcw,
@@ -20,7 +20,7 @@ import {
     X,
     Search
 } from 'lucide-react';
-import { Badge } from './ui/badge';
+import { Badge } from '@/components/ui/badge';
 import { cn } from '@/lib/utils';
 import { apiClient } from '@/lib/api';
 import { DocumentVersion } from '@/lib/types';
@@ -209,8 +209,13 @@ export function VersionHistoryDialog({ isOpen, onClose }: VersionHistoryDialogPr
                                                         </div>
                                                     </div>
                                                     <h4 className={cn("font-bold text-sm truncate", isActive ? "text-slate-800" : "text-slate-500")}>
-                                                        {ver.title || 'Auto-Saved Snapshot'}
+                                                        {ver.version_number != null ? `Version #${ver.version_number}` : (ver.title || 'Auto-Saved Snapshot')}
                                                     </h4>
+                                                    {ver.version_number == null && ver.title && (
+                                                        <p className={cn("text-[10px] truncate", isActive ? "text-slate-500" : "text-slate-400")}>
+                                                            {ver.title}
+                                                        </p>
+                                                    )}
                                                     {isActive && <div className="absolute top-1/2 -right-1 translate-y-[-50%] w-2 h-8 bg-orange-500 rounded-full shadow-lg shadow-orange-500/50" />}
                                                 </div>
                                             );

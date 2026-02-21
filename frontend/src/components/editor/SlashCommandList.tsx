@@ -7,7 +7,7 @@ import React, {
     useMemo,
 } from 'react';
 import { Editor, Range } from '@tiptap/core';
-import { cn } from '../lib/utils';
+import { cn } from '@/lib/utils';
 import { ChevronRight, ArrowLeft } from 'lucide-react';
 
 export interface SlashCommandItem {

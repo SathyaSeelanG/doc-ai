@@ -1,149 +1,65 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Plus, FileText, FileCode, File, Clock, ArrowRight, Loader2, Sparkles, Briefcase, Send, User, LogOut, Settings, ChevronRight, Search } from 'lucide-react';
+import { Plus, FileText, File, Clock, ArrowRight, Loader2, Sparkles, User, LogOut, Search, LayoutGrid, List, Wand2, Trash2, MoreHorizontal, RotateCcw } from 'lucide-react';
+import { DOCUMENT_TEMPLATES, PROMPT_SUGGESTIONS, getTemplatePreview } from '@/lib/documentTemplates';
 import { apiClient } from '@/lib/api';
+import type { DocumentListItem } from '@/lib/types';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Badge } from '@/components/ui/badge';
+import { Card, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
-import { useDocumentStore } from '@/stores/documentStore';
-import { Sidebar, defaultSidebarItems } from '@/components/Sidebar';
-import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
+import { Sidebar, defaultSidebarItems } from '@/components/layout/Sidebar';
+import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { ScrollArea } from '@/components/ui/scroll-area';
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 import { getSessionId, addSessionDocument, getSessionDocumentIds, clearSession } from '@/stores/sessionStore';
 
-const templates = [
-    {
-        id: 'resume',
-        title: 'Resume',
-        description: 'Professional resume template',
-        icon: <Briefcase className="h-6 w-6 text-blue-600" />,
-        content: {
-            type: 'doc',
-            content: [
-                { type: 'heading', attrs: { level: 1 }, content: [{ type: 'text', text: '[Your Name]' }] },
-                { type: 'paragraph', content: [{ type: 'text', text: 'Contact: email@example.com | (555) 123-4567' }] },
-                { type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: 'Professional Summary' }] },
-                { type: 'paragraph', content: [{ type: 'text', text: 'Experienced professional with a track record of...' }] },
-                { type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: 'Experience' }] },
-                { type: 'heading', attrs: { level: 3 }, content: [{ type: 'text', text: 'Job Title | Company' }] },
-                { type: 'paragraph', content: [{ type: 'text', text: '• Key achievement or responsibility' }] },
-            ]
-        }
-    },
-    {
-        id: 'cover-letter',
-        title: 'Cover Letter',
-        description: 'Persuasive cover letter',
-        icon: <FileText className="h-6 w-6 text-indigo-500" />,
-        content: {
-            type: 'doc',
-            content: [
-                { type: 'heading', attrs: { level: 1 }, content: [{ type: 'text', text: 'Cover Letter' }] },
-                { type: 'paragraph', content: [{ type: 'text', text: 'Dear Hiring Manager,' }] },
-                { type: 'paragraph', content: [{ type: 'text', text: 'I am writing to express my interest in...' }] },
-                { type: 'paragraph', content: [{ type: 'text', text: 'Sincerely,' }] },
-                { type: 'paragraph', content: [{ type: 'text', text: '[Your Name]' }] },
-            ]
-        }
-    },
-    {
-        id: 'blog',
-        title: 'Blog Post',
-        description: 'SEO-ready blog article',
-        icon: <FileCode className="h-6 w-6 text-green-500" />,
-        content: {
-            type: 'doc',
-            content: [
-                { type: 'heading', attrs: { level: 1 }, content: [{ type: 'text', text: 'Blog Post Title' }] },
-                { type: 'paragraph', content: [{ type: 'text', text: 'Introduction...' }] },
-                { type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: 'Key Takeaway' }] },
-            ]
-        }
-    },
-    {
-        id: 'business-plan',
-        title: 'Business Plan',
-        description: 'Comprehensive business strategy',
-        icon: <File className="h-6 w-6 text-purple-600" />,
-        content: {
-            type: 'doc',
-            content: [
-                { type: 'heading', attrs: { level: 1 }, content: [{ type: 'text', text: 'Business Plan' }] },
-                { type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: 'Executive Summary' }] },
-                { type: 'paragraph', content: [{ type: 'text', text: 'Overview of your business concept...' }] },
-                { type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: 'Market Analysis' }] },
-                { type: 'paragraph', content: [{ type: 'text', text: 'Target market and competitive landscape...' }] },
-            ]
-        }
-    },
-    {
-        id: 'proposal',
-        title: 'Proposal',
-        description: 'Professional project proposal',
-        icon: <FileText className="h-6 w-6 text-orange-500" />,
-        content: {
-            type: 'doc',
-            content: [
-                { type: 'heading', attrs: { level: 1 }, content: [{ type: 'text', text: 'Project Proposal' }] },
-                { type: 'paragraph', content: [{ type: 'text', text: 'Introduction to the project...' }] },
-                { type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: 'Scope of Work' }] },
-                { type: 'paragraph', content: [{ type: 'text', text: 'Detailed description of deliverables...' }] },
-            ]
-        }
-    },
-    {
-        id: 'report',
-        title: 'Report',
-        description: 'Data-driven analysis report',
-        icon: <FileCode className="h-6 w-6 text-teal-500" />,
-        content: {
-            type: 'doc',
-            content: [
-                { type: 'heading', attrs: { level: 1 }, content: [{ type: 'text', text: 'Analysis Report' }] },
-                { type: 'paragraph', content: [{ type: 'text', text: 'Executive summary...' }] },
-                { type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: 'Methodology' }] },
-                { type: 'paragraph', content: [{ type: 'text', text: 'Approach and data sources...' }] },
-            ]
-        }
-    },
-    {
-        id: 'presentation',
-        title: 'Presentation',
-        description: 'Slide deck content',
-        icon: <File className="h-6 w-6 text-pink-500" />,
-        content: {
-            type: 'doc',
-            content: [
-                { type: 'heading', attrs: { level: 1 }, content: [{ type: 'text', text: 'Presentation Outline' }] },
-                { type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: 'Slide 1: Introduction' }] },
-                { type: 'paragraph', content: [{ type: 'text', text: 'Opening statement and agenda...' }] },
-                { type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: 'Slide 2: Main Points' }] },
-                { type: 'paragraph', content: [{ type: 'text', text: 'Key findings and recommendations...' }] },
-            ]
-        }
-    },
-    {
-        id: 'blank',
-        title: 'Blank Document',
-        description: 'Start from scratch',
-        icon: <File className="h-6 w-6 text-gray-400" />,
-        content: null
-    }
-];
 
 export function HomePage() {
     const navigate = useNavigate();
-    const { setDocumentJson, setTitle, documentId } = useDocumentStore(); // documentId unused here?
-    const [recentDocs, setRecentDocs] = useState<any[]>([]);
+    const [recentDocs, setRecentDocs] = useState<DocumentListItem[]>([]);
     const [loading, setLoading] = useState(true);
     const [isCreating, setIsCreating] = useState(false);
     const [topic, setTopic] = useState('');
+    const [selectedModel, setSelectedModel] = useState<string>('gemini-flash');
+    const [viewMode, setViewMode] = useState<'grid' | 'list'>('list');
+    const [trashedDocs, setTrashedDocs] = useState<DocumentListItem[]>([]);
+    const [showTrash, setShowTrash] = useState(false);
 
     useEffect(() => {
         loadRecentDocs();
     }, []);
+
+    const loadTrash = async () => {
+        try {
+            const trashed = await apiClient.getTrash();
+            setTrashedDocs(trashed || []);
+        } catch (error) {
+            console.error('Failed to load trash:', error);
+        }
+    };
+
+    const handleDelete = async (e: React.MouseEvent, docId: string) => {
+        e.stopPropagation();
+        try {
+            await apiClient.deleteDocument(docId);
+            setRecentDocs(prev => prev.filter(d => d.id !== docId));
+            if (showTrash) loadTrash();
+        } catch (error) {
+            console.error('Failed to delete document:', error);
+        }
+    };
+
+    const handleRestore = async (docId: string) => {
+        try {
+            await apiClient.undeleteDocument(docId);
+            setTrashedDocs(prev => prev.filter(d => d.id !== docId));
+        } catch (error) {
+            console.error('Failed to restore document:', error);
+        }
+    };
 
     const loadRecentDocs = async () => {
         try {
@@ -178,12 +94,12 @@ export function HomePage() {
             if (templateId) {
                 // 1. Template Creation
                 const response = await apiClient.createDocument({
-                    title: templates.find(t => t.id === templateId)?.title
+                    title: DOCUMENT_TEMPLATES.find(t => t.id === templateId)?.title
                 });
                 docId = response.data?.document_id;
 
                 if (docId) {
-                    const template = templates.find(t => t.id === templateId);
+                    const template = DOCUMENT_TEMPLATES.find(t => t.id === templateId);
                     if (template?.content) {
                         await apiClient.updateDocument(docId, {
                             id: docId,
@@ -199,10 +115,11 @@ export function HomePage() {
                     }
                 }
             } else {
-                // 2. AI Prompt Creation
+                // 2. AI Prompt Creation — pass model so backend can route correctly
                 const response = await apiClient.createDocument({
                     title: promptInput || 'Untitled Document',
-                    prompt: promptInput
+                    prompt: promptInput,
+                    model: selectedModel,
                 });
                 docId = response.data?.document_id;
             }
@@ -313,30 +230,81 @@ export function HomePage() {
 
                         <div className="max-w-2xl mx-auto relative group">
                             <div className="absolute -inset-1 bg-gradient-to-r from-purple-600 to-blue-600 rounded-2xl blur opacity-25 group-hover:opacity-40 transition duration-1000 group-hover:duration-200"></div>
-                            <div className="relative flex gap-2 bg-card p-2 rounded-2xl shadow-2xl border border-white/20">
-                                <Input
-                                    placeholder="I need a pitch deck for a new SaaS platform..."
-                                    value={topic}
-                                    onChange={(e) => setTopic(e.target.value)}
-                                    onKeyDown={(e) => e.key === 'Enter' && handleCreate(undefined, topic)}
-                                    className="h-14 text-lg border-none focus-visible:ring-0 bg-transparent px-4 font-medium"
-                                    disabled={isCreating}
-                                />
-                                <Button
-                                    size="lg"
-                                    className="h-14 px-8 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 text-white font-bold rounded-xl shrink-0 shadow-lg shadow-purple-500/20 active:scale-95 transition-all"
-                                    onClick={() => handleCreate(undefined, topic)}
-                                    disabled={isCreating || !topic.trim()}
-                                >
-                                    {isCreating ? (
-                                        <Loader2 className="h-5 w-5 animate-spin" />
-                                    ) : (
-                                        <div className="flex items-center gap-2">
-                                            Generate <ArrowRight className="h-4 w-4" />
-                                        </div>
-                                    )}
-                                </Button>
+                            <div className="relative flex flex-col gap-0 bg-card rounded-2xl shadow-2xl border border-white/20 overflow-hidden">
+                                {/* Prompt Input Row */}
+                                <div className="flex gap-2 p-2">
+                                    <Input
+                                        placeholder="I need a pitch deck for a new SaaS platform..."
+                                        value={topic}
+                                        onChange={(e) => setTopic(e.target.value)}
+                                        onKeyDown={(e) => e.key === 'Enter' && handleCreate(undefined, topic)}
+                                        className="h-14 text-lg border-none focus-visible:ring-0 bg-transparent px-4 font-medium"
+                                        disabled={isCreating}
+                                    />
+                                    <Button
+                                        size="lg"
+                                        className="h-14 px-8 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 text-white font-bold rounded-xl shrink-0 shadow-lg shadow-purple-500/20 active:scale-95 transition-all"
+                                        onClick={() => handleCreate(undefined, topic)}
+                                        disabled={isCreating || !topic.trim()}
+                                    >
+                                        {isCreating ? (
+                                            <Loader2 className="h-5 w-5 animate-spin" />
+                                        ) : (
+                                            <div className="flex items-center gap-2">
+                                                Generate <ArrowRight className="h-4 w-4" />
+                                            </div>
+                                        )}
+                                    </Button>
+                                </div>
+                                {/* Model Selector Row */}
+                                <div className="flex items-center gap-2 px-4 pb-3 border-t border-border/30 pt-2">
+                                    <Sparkles className="h-3.5 w-3.5 text-purple-500 shrink-0" />
+                                    <span className="text-[11px] font-bold uppercase tracking-widest text-muted-foreground">AI Model:</span>
+                                    <div className="flex gap-1.5 ml-1">
+                                        {[
+                                            { value: 'gemini-flash', label: '✦ Gemini 2.0 Flash', color: 'text-blue-600 bg-blue-50 border-blue-200 hover:bg-blue-100' },
+                                            { value: 'gemini-pro', label: '✦ Gemini Thinking', color: 'text-violet-600 bg-violet-50 border-violet-200 hover:bg-violet-100' },
+                                            { value: 'groq', label: '⚡ Groq Llama', color: 'text-emerald-600 bg-emerald-50 border-emerald-200 hover:bg-emerald-100' },
+                                        ].map(({ value, label, color }) => (
+                                            <button
+                                                key={value}
+                                                onClick={() => setSelectedModel(value)}
+                                                disabled={isCreating}
+                                                className={cn(
+                                                    'px-2.5 py-1 rounded-full text-[10px] font-bold border transition-all',
+                                                    color,
+                                                    selectedModel === value
+                                                        ? 'ring-2 ring-offset-1 ring-purple-400 shadow-sm scale-105'
+                                                        : 'opacity-60 hover:opacity-100'
+                                                )}
+                                            >
+                                                {label}
+                                            </button>
+                                        ))}
+                                    </div>
+                                </div>
                             </div>
+                        </div>
+
+                        {/* Prompt Suggestion Chips */}
+                        <div className="flex flex-wrap justify-center gap-2 max-w-3xl mx-auto">
+                            {PROMPT_SUGGESTIONS.map((suggestion) => (
+                                <button
+                                    key={suggestion}
+                                    onClick={() => setTopic(suggestion)}
+                                    disabled={isCreating}
+                                    className={cn(
+                                        "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border",
+                                        "bg-card/70 border-border/60 text-muted-foreground",
+                                        "hover:bg-purple-50 hover:border-purple-300 hover:text-purple-700",
+                                        "dark:hover:bg-purple-900/20 dark:hover:border-purple-700 dark:hover:text-purple-300",
+                                        "transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                                    )}
+                                >
+                                    <Wand2 className="h-3 w-3 shrink-0" />
+                                    {suggestion}
+                                </button>
+                            ))}
                         </div>
                     </div>
 
@@ -347,29 +315,30 @@ export function HomePage() {
                                 <h2 className="text-2xl font-bold text-foreground">Quick Templates</h2>
                                 <p className="text-sm text-muted-foreground">Start with a professionally crafted structure</p>
                             </div>
-                            <Button variant="ghost" className="gap-2 font-bold text-purple-600 hover:text-purple-700 hover:bg-purple-50">
-                                Browse Gallery <ChevronRight className="h-4 w-4" />
-                            </Button>
                         </div>
                         <ScrollArea className="w-full whitespace-nowrap pb-4">
-                            <div className="flex gap-6">
-                                {templates.map((template) => (
+                            <div className="flex gap-4">
+                                {DOCUMENT_TEMPLATES.map((template) => (
                                     <Card
                                         key={template.id}
                                         className={cn(
-                                            "w-64 cursor-pointer hover:shadow-2xl transition-all hover:-translate-y-1 border-white/50 bg-card/50 backdrop-blur-md group relative overflow-hidden shrink-0",
+                                            "w-60 cursor-pointer hover:shadow-2xl transition-all hover:-translate-y-1 border-white/50 bg-card/50 backdrop-blur-md group relative overflow-hidden shrink-0",
                                             isCreating && 'opacity-50 pointer-events-none'
                                         )}
                                         onClick={() => handleCreate(template.id)}
                                     >
                                         <div className="absolute top-0 right-0 w-24 h-24 bg-gradient-to-br from-purple-500/10 to-transparent blur-2xl group-hover:scale-150 transition-transform duration-500" />
-                                        <CardHeader className="p-6 space-y-4">
-                                            <div className="p-3 bg-white shadow-sm rounded-xl w-fit group-hover:scale-110 transition-transform">
+                                        <CardHeader className="p-5 space-y-3">
+                                            <div className="p-2.5 bg-white shadow-sm rounded-xl w-fit group-hover:scale-110 transition-transform">
                                                 {template.icon}
                                             </div>
                                             <div className="space-y-1">
-                                                <CardTitle className="text-lg font-bold truncate">{template.title}</CardTitle>
+                                                <CardTitle className="text-base font-bold truncate">{template.title}</CardTitle>
                                                 <CardDescription className="text-xs line-clamp-2 leading-relaxed">{template.description}</CardDescription>
+                                            </div>
+                                            {/* Mini document preview */}
+                                            <div className="mt-2 p-2.5 bg-muted/40 rounded-lg border border-border/40 text-[10px] text-muted-foreground leading-relaxed line-clamp-3 font-mono whitespace-normal">
+                                                {getTemplatePreview(template)}
                                             </div>
                                         </CardHeader>
                                     </Card>
@@ -385,9 +354,47 @@ export function HomePage() {
                                 <h2 className="text-2xl font-bold text-foreground">Recent Documents</h2>
                                 <p className="text-sm text-muted-foreground">Continue where you left off</p>
                             </div>
-                            <Button variant="outline" size="sm" className="rounded-full gap-2 font-semibold">
-                                <Search className="h-3 w-3" /> Search Workspace
-                            </Button>
+                            <div className="flex items-center gap-2">
+                                <TooltipProvider>
+                                    <Tooltip>
+                                        <TooltipTrigger asChild>
+                                            <Button
+                                                variant={viewMode === 'list' ? 'secondary' : 'ghost'}
+                                                size="icon"
+                                                className="h-8 w-8"
+                                                onClick={() => setViewMode('list')}
+                                            >
+                                                <List className="h-4 w-4" />
+                                            </Button>
+                                        </TooltipTrigger>
+                                        <TooltipContent>List view</TooltipContent>
+                                    </Tooltip>
+                                    <Tooltip>
+                                        <TooltipTrigger asChild>
+                                            <Button
+                                                variant={viewMode === 'grid' ? 'secondary' : 'ghost'}
+                                                size="icon"
+                                                className="h-8 w-8"
+                                                onClick={() => setViewMode('grid')}
+                                            >
+                                                <LayoutGrid className="h-4 w-4" />
+                                            </Button>
+                                        </TooltipTrigger>
+                                        <TooltipContent>Grid view</TooltipContent>
+                                    </Tooltip>
+                                </TooltipProvider>
+                                <Button variant="outline" size="sm" className="rounded-full gap-2 font-semibold">
+                                    <Search className="h-3 w-3" /> Search
+                                </Button>
+                                <Button
+                                    size="sm"
+                                    className="rounded-full gap-1.5 font-semibold bg-purple-600 hover:bg-purple-700 text-white"
+                                    onClick={() => handleCreate()}
+                                    disabled={isCreating}
+                                >
+                                    <Plus className="h-3.5 w-3.5" /> New
+                                </Button>
+                            </div>
                         </div>
 
                         <div className="bg-card/40 backdrop-blur-xl rounded-3xl shadow-xl border border-white/40 overflow-hidden">
@@ -397,60 +404,91 @@ export function HomePage() {
                                     <p className="font-bold tracking-widest uppercase text-xs">Accessing Workspace...</p>
                                 </div>
                             ) : recentDocs.length > 0 ? (
-                                <div className="overflow-x-auto">
-                                    <table className="w-full text-left">
-                                        <thead>
-                                            <tr className="border-b bg-muted/30">
-                                                <th className="px-8 py-4 text-xs font-bold text-muted-foreground uppercase tracking-widest">Document</th>
-                                                <th className="px-8 py-4 text-xs font-bold text-muted-foreground uppercase tracking-widest">Created</th>
-                                                <th className="px-8 py-4 text-xs font-bold text-muted-foreground uppercase tracking-widest">Complexity</th>
-                                                <th className="px-8 py-4 text-xs font-bold text-muted-foreground uppercase tracking-widest text-right">Access</th>
-                                            </tr>
-                                        </thead>
-                                        <tbody className="divide-y divide-white/20">
-                                            {recentDocs.map((doc) => (
-                                                <tr
-                                                    key={doc.id}
-                                                    className="group hover:bg-white/50 dark:hover:bg-white/5 cursor-pointer transition-colors"
-                                                    onClick={() => navigate(`/doc/${doc.id}`)}
-                                                >
-                                                    <td className="px-8 py-5">
-                                                        <div className="flex items-center gap-4">
-                                                            <div className="p-2 bg-gradient-to-br from-purple-500 to-indigo-600 rounded-lg text-white shadow-lg shadow-purple-500/20 group-hover:scale-110 transition-transform">
-                                                                <FileText className="h-4 w-4" />
-                                                            </div>
-                                                            <div className="flex flex-col">
-                                                                <span className="font-bold text-foreground group-hover:text-purple-600 transition-colors">{doc.title || 'Untitled Document'}</span>
-                                                                <span className="text-[10px] text-muted-foreground uppercase tracking-tighter">ID: {doc.id.slice(0, 8)}</span>
-                                                            </div>
-                                                        </div>
-                                                    </td>
-                                                    <td className="px-8 py-5">
-                                                        <div className="flex items-center gap-2 text-muted-foreground">
-                                                            <Clock className="h-3.5 w-3.5" />
-                                                            <span className="text-sm font-medium">{new Date(doc.created_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}</span>
-                                                        </div>
-                                                    </td>
-                                                    <td className="px-8 py-5">
-                                                        <div className="flex items-center gap-2">
-                                                            <div className="flex gap-0.5">
-                                                                {[1, 2, 3].map(i => (
-                                                                    <div key={i} className={cn("h-1.5 w-3 rounded-full", i <= (doc.elements_count > 5 ? 3 : doc.elements_count > 2 ? 2 : 1) ? "bg-purple-500" : "bg-muted")} />
-                                                                ))}
-                                                            </div>
-                                                            <span className="text-xs font-bold text-muted-foreground">{doc.elements_count} Nodes</span>
-                                                        </div>
-                                                    </td>
-                                                    <td className="px-8 py-5 text-right">
-                                                        <Button variant="ghost" className="rounded-full hover:bg-purple-600 hover:text-white group-hover:translate-x-1 transition-all">
-                                                            Open File
-                                                        </Button>
-                                                    </td>
+                                viewMode === 'list' ? (
+                                    /* ── List View ── */
+                                    <div className="overflow-x-auto">
+                                        <table className="w-full text-left">
+                                            <thead>
+                                                <tr className="border-b bg-muted/30">
+                                                    <th className="px-8 py-4 text-xs font-bold text-muted-foreground uppercase tracking-widest">Document</th>
+                                                    <th className="px-8 py-4 text-xs font-bold text-muted-foreground uppercase tracking-widest">Created</th>
+                                                    <th className="px-8 py-4 text-xs font-bold text-muted-foreground uppercase tracking-widest">Size</th>
+                                                    <th className="px-8 py-4 text-xs font-bold text-muted-foreground uppercase tracking-widest text-right">Action</th>
                                                 </tr>
-                                            ))}
-                                        </tbody>
-                                    </table>
-                                </div>
+                                            </thead>
+                                            <tbody className="divide-y divide-white/20">
+                                                {recentDocs.map((doc) => (
+                                                    <tr
+                                                        key={doc.id}
+                                                        className="group hover:bg-white/50 dark:hover:bg-white/5 cursor-pointer transition-colors"
+                                                        onClick={() => navigate(`/doc/${doc.id}`)}
+                                                    >
+                                                        <td className="px-8 py-5">
+                                                            <div className="flex items-center gap-4">
+                                                                <div className="p-2 bg-gradient-to-br from-purple-500 to-indigo-600 rounded-lg text-white shadow-lg shadow-purple-500/20 group-hover:scale-110 transition-transform">
+                                                                    <FileText className="h-4 w-4" />
+                                                                </div>
+                                                                <div className="flex flex-col">
+                                                                    <span className="font-bold text-foreground group-hover:text-purple-600 transition-colors">{doc.title || 'Untitled Document'}</span>
+                                                                    <span className="text-[10px] text-muted-foreground uppercase tracking-tighter">ID: {doc.id.slice(0, 8)}</span>
+                                                                </div>
+                                                            </div>
+                                                        </td>
+                                                        <td className="px-8 py-5">
+                                                            <div className="flex items-center gap-2 text-muted-foreground">
+                                                                <Clock className="h-3.5 w-3.5" />
+                                                                <span className="text-sm font-medium">{new Date(doc.created_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}</span>
+                                                            </div>
+                                                        </td>
+                                                        <td className="px-8 py-5">
+                                                            <Badge variant="secondary" className="text-xs font-semibold">
+                                                                {doc.elements_count ?? 0} nodes
+                                                            </Badge>
+                                                        </td>
+                                                        <td className="px-8 py-5 text-right">
+                                                            <Button variant="ghost" size="sm" className="rounded-full hover:bg-purple-600 hover:text-white group-hover:translate-x-1 transition-all">
+                                                                Open <ArrowRight className="h-3.5 w-3.5 ml-1" />
+                                                            </Button>
+                                                        </td>
+                                                    </tr>
+                                                ))}
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                ) : (
+                                    /* ── Grid View ── */
+                                    <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 p-6">
+                                        {recentDocs.map((doc) => (
+                                            <div
+                                                key={doc.id}
+                                                onClick={() => navigate(`/doc/${doc.id}`)}
+                                                className="group cursor-pointer rounded-2xl border border-border/60 bg-card hover:shadow-xl hover:-translate-y-1 transition-all overflow-hidden"
+                                            >
+                                                {/* Document thumbnail area */}
+                                                <div className="h-28 bg-gradient-to-br from-purple-50 to-indigo-50 dark:from-purple-950/30 dark:to-indigo-950/30 flex items-center justify-center border-b border-border/40 relative">
+                                                    <div className="p-3 bg-gradient-to-br from-purple-500 to-indigo-600 rounded-xl text-white shadow-lg group-hover:scale-110 transition-transform">
+                                                        <FileText className="h-6 w-6" />
+                                                    </div>
+                                                    <button
+                                                        onClick={(e) => handleDelete(e, doc.id)}
+                                                        className="absolute top-2 right-2 opacity-0 group-hover:opacity-100 transition-opacity p-1.5 rounded-lg bg-white/80 hover:bg-red-50 text-slate-400 hover:text-red-500"
+                                                        title="Move to Trash"
+                                                    >
+                                                        <Trash2 className="w-3.5 h-3.5" />
+                                                    </button>
+                                                </div>
+                                                <div className="p-3 space-y-1">
+                                                    <p className="font-bold text-sm text-foreground group-hover:text-purple-600 transition-colors truncate">
+                                                        {doc.title || 'Untitled Document'}
+                                                    </p>
+                                                    <p className="text-xs text-muted-foreground">
+                                                        {new Date(doc.created_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
+                                                    </p>
+                                                </div>
+                                            </div>
+                                        ))}
+                                    </div>
+                                )
                             ) : (
                                 <div className="p-32 text-center flex flex-col items-center">
                                     <div className="w-20 h-20 bg-muted/50 rounded-full flex items-center justify-center mb-6">
@@ -458,12 +496,47 @@ export function HomePage() {
                                     </div>
                                     <h3 className="text-2xl font-bold text-foreground">Your workspace is clean</h3>
                                     <p className="text-muted-foreground mt-2 max-w-xs mx-auto">Start a project with the AI assistant or pick a template above to get started.</p>
-                                    <Button className="mt-8 gap-2 bg-purple-600 hover:bg-purple-700" onClick={() => handleCreate(undefined, "My first project")}>
+                                    <Button className="mt-8 gap-2 bg-purple-600 hover:bg-purple-700" onClick={() => handleCreate(undefined, 'My first project')}>
                                         <Plus className="h-4 w-4" /> New Document
                                     </Button>
                                 </div>
                             )}
                         </div>
+                    </div>
+
+                    {/* Recently Deleted Section */}
+                    <div className="px-6 pb-8">
+                        <button
+                            onClick={() => { setShowTrash(prev => { if (!prev) loadTrash(); return !prev; }); }}
+                            className="flex items-center gap-2 text-xs font-bold uppercase tracking-widest text-muted-foreground hover:text-foreground transition-colors"
+                        >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            Recently Deleted
+                            <span className="text-[10px] text-muted-foreground/60">({showTrash ? 'hide' : 'show'})</span>
+                        </button>
+                        {showTrash && (
+                            <div className="mt-3 space-y-2">
+                                {trashedDocs.length === 0 ? (
+                                    <p className="text-xs text-muted-foreground italic">Trash is empty.</p>
+                                ) : (
+                                    trashedDocs.map(doc => (
+                                        <div key={doc.id} className="flex items-center justify-between px-4 py-3 rounded-xl border border-dashed border-border/60 bg-muted/20">
+                                            <div className="flex items-center gap-3 min-w-0">
+                                                <Trash2 className="w-4 h-4 text-muted-foreground/40 shrink-0" />
+                                                <span className="text-sm font-medium text-muted-foreground truncate">{doc.title || 'Untitled Document'}</span>
+                                            </div>
+                                            <button
+                                                onClick={() => handleRestore(doc.id)}
+                                                className="flex items-center gap-1.5 text-xs font-bold text-purple-600 hover:text-purple-700 shrink-0 ml-4"
+                                            >
+                                                <RotateCcw className="w-3.5 h-3.5" />
+                                                Restore
+                                            </button>
+                                        </div>
+                                    ))
+                                )}
+                            </div>
+                        )}
                     </div>
 
                 </div>

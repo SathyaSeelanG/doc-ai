@@ -2,7 +2,13 @@
  * KeyboardShortcutsDialog – triggered by Ctrl+/ or a toolbar button.
  * Shows all available keyboard shortcuts.
  */
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from './ui/dialog';
+import {
+    Dialog,
+    DialogContent,
+    DialogHeader,
+    DialogTitle,
+} from '@/components/ui/dialog';
+import { ScrollArea } from '@/components/ui/scroll-area';
 import { Keyboard } from 'lucide-react';
 
 interface KeyboardShortcutsDialogProps {
@@ -14,38 +20,38 @@ const SECTIONS = [
     {
         title: 'Editing',
         shortcuts: [
-            ['Ctrl + Z',       'Undo'],
-            ['Ctrl + Y',       'Redo'],
-            ['Ctrl + A',       'Select All'],
-            ['Ctrl + X',       'Cut'],
-            ['Ctrl + C',       'Copy'],
-            ['Ctrl + V',       'Paste'],
-            ['Ctrl + D',       'Duplicate line'],
-            ['Delete',         'Delete selected'],
+            ['Ctrl + Z', 'Undo'],
+            ['Ctrl + Y', 'Redo'],
+            ['Ctrl + A', 'Select All'],
+            ['Ctrl + X', 'Cut'],
+            ['Ctrl + C', 'Copy'],
+            ['Ctrl + V', 'Paste'],
+            ['Ctrl + D', 'Duplicate line'],
+            ['Delete', 'Delete selected'],
         ],
     },
     {
         title: 'Text Formatting',
         shortcuts: [
-            ['Ctrl + B',       'Bold'],
-            ['Ctrl + I',       'Italic'],
-            ['Ctrl + U',       'Underline'],
+            ['Ctrl + B', 'Bold'],
+            ['Ctrl + I', 'Italic'],
+            ['Ctrl + U', 'Underline'],
             ['Ctrl + Shift + S', 'Strikethrough'],
-            ['Ctrl + E',       'Center align'],
-            ['Tab',            'Indent'],
-            ['Shift + Tab',    'Outdent'],
+            ['Ctrl + E', 'Center align'],
+            ['Tab', 'Indent'],
+            ['Shift + Tab', 'Outdent'],
         ],
     },
     {
         title: 'Document',
         shortcuts: [
-            ['Ctrl + S',       'Save'],
-            ['Ctrl + P',       'Print'],
-            ['Ctrl + F',       'Find & Replace'],
+            ['Ctrl + S', 'Save'],
+            ['Ctrl + P', 'Print'],
+            ['Ctrl + F', 'Find & Replace'],
             ['Ctrl + Shift + A', 'Toggle AI sidebar'],
             ['Ctrl + Shift + F', 'Focus mode'],
             ['Ctrl + Shift + O', 'Toggle outline'],
-            ['Ctrl + /',       'Show shortcuts'],
+            ['Ctrl + /', 'Show shortcuts'],
         ],
     },
     {

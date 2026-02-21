@@ -2,7 +2,8 @@ import { Extension } from '@tiptap/core';
 import Suggestion from '@tiptap/suggestion';
 import { ReactRenderer } from '@tiptap/react';
 import tippy from 'tippy.js';
-import { SlashCommandList, SlashCommandItem } from '@/components/SlashCommandList';
+import { SlashCommandList, SlashCommandItem } from '@/components/editor/SlashCommandList';
+import { useEditorStore } from '@/stores/editorStore';
 import {
     Heading1,
     Heading2,
@@ -39,7 +40,9 @@ const getSuggestionItems = ({ query }: { query: string }): SlashCommandItem[] =>
             icon: <Sparkles size={14} />,
             command: ({ editor, range }) => {
                 editor.chain().focus().deleteRange(range).run();
-                window.dispatchEvent(new CustomEvent('toggle-ai-sidebar', { detail: { instruction: '/write ' } }));
+                const { setSidebarOpen, setPendingSidebarInstruction } = useEditorStore.getState();
+                setSidebarOpen(true);
+                setPendingSidebarInstruction('/write ');
             },
         },
         {
@@ -48,7 +51,9 @@ const getSuggestionItems = ({ query }: { query: string }): SlashCommandItem[] =>
             icon: <ImageIcon size={14} />,
             command: ({ editor, range }) => {
                 editor.chain().focus().deleteRange(range).run();
-                window.dispatchEvent(new CustomEvent('toggle-ai-sidebar', { detail: { instruction: '/visuals ' } }));
+                const { setSidebarOpen, setPendingSidebarInstruction } = useEditorStore.getState();
+                setSidebarOpen(true);
+                setPendingSidebarInstruction('/visuals ');
             },
         },
         {
@@ -57,7 +62,9 @@ const getSuggestionItems = ({ query }: { query: string }): SlashCommandItem[] =>
             icon: <Wand2 size={14} />,
             command: ({ editor, range }) => {
                 editor.chain().focus().deleteRange(range).run();
-                window.dispatchEvent(new CustomEvent('toggle-ai-sidebar', { detail: { instruction: '/format ' } }));
+                const { setSidebarOpen, setPendingSidebarInstruction } = useEditorStore.getState();
+                setSidebarOpen(true);
+                setPendingSidebarInstruction('/format ');
             },
         },
         {
@@ -66,7 +73,9 @@ const getSuggestionItems = ({ query }: { query: string }): SlashCommandItem[] =>
             icon: <Search size={14} />,
             command: ({ editor, range }) => {
                 editor.chain().focus().deleteRange(range).run();
-                window.dispatchEvent(new CustomEvent('toggle-ai-sidebar', { detail: { instruction: '/research ' } }));
+                const { setSidebarOpen, setPendingSidebarInstruction } = useEditorStore.getState();
+                setSidebarOpen(true);
+                setPendingSidebarInstruction('/research ');
             },
         },
         {
@@ -75,7 +84,9 @@ const getSuggestionItems = ({ query }: { query: string }): SlashCommandItem[] =>
             icon: <BarChart size={14} />,
             command: ({ editor, range }) => {
                 editor.chain().focus().deleteRange(range).run();
-                window.dispatchEvent(new CustomEvent('toggle-ai-sidebar', { detail: { instruction: '/insights ' } }));
+                const { setSidebarOpen, setPendingSidebarInstruction } = useEditorStore.getState();
+                setSidebarOpen(true);
+                setPendingSidebarInstruction('/insights ');
             },
         },
 
@@ -165,23 +176,33 @@ export const SlashCommand = Extension.create({
     addCommands() {
         return {
             openAIWriter: (action?: string) => () => {
-                window.dispatchEvent(new CustomEvent('open-ai-writer', { detail: { action } }));
+                const { setSidebarOpen, setPendingSidebarInstruction } = useEditorStore.getState();
+                setSidebarOpen(true);
+                if (action) setPendingSidebarInstruction(action);
                 return true;
             },
             openAIFormatting: () => () => {
-                window.dispatchEvent(new CustomEvent('open-ai-formatting'));
+                const { setSidebarOpen, setPendingSidebarInstruction } = useEditorStore.getState();
+                setSidebarOpen(true);
+                setPendingSidebarInstruction('/format ');
                 return true;
             },
             openAIVisuals: () => () => {
-                window.dispatchEvent(new CustomEvent('open-ai-visuals'));
+                const { setSidebarOpen, setPendingSidebarInstruction } = useEditorStore.getState();
+                setSidebarOpen(true);
+                setPendingSidebarInstruction('/visuals ');
                 return true;
             },
             openAIAnalysis: () => () => {
-                window.dispatchEvent(new CustomEvent('open-ai-analysis'));
+                const { setSidebarOpen, setPendingSidebarInstruction } = useEditorStore.getState();
+                setSidebarOpen(true);
+                setPendingSidebarInstruction('/insights ');
                 return true;
             },
             openAIResearch: () => () => {
-                window.dispatchEvent(new CustomEvent('open-ai-research'));
+                const { setSidebarOpen, setPendingSidebarInstruction } = useEditorStore.getState();
+                setSidebarOpen(true);
+                setPendingSidebarInstruction('/research ');
                 return true;
             },
         } as any;

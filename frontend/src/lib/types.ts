@@ -15,6 +15,8 @@ export const API_ENDPOINTS = {
   AI_GENERATE_IMAGE: '/api/ai/generate-image',
   AI_ANALYZE_DOCUMENT: '/api/ai/analyze-document',
   AI_RESEARCH_TASK: '/api/ai/research-task',
+  AI_PLANNER_CREATE: '/api/planner/create-plan',
+  AI_SMART_EDIT: '/api/ai/smart-edit',
   UPLOAD: '/api/upload',
 
   // Documents
@@ -32,6 +34,8 @@ export const API_ENDPOINTS = {
   DOCUMENTS_EXPORT: (docId: string) => `/api/documents/${docId}/export`,
   DOCUMENTS_DUPLICATE: (docId: string) => `/api/documents/${docId}/duplicate`,
   DOCUMENTS_SHARE: (docId: string) => `/api/documents/${docId}/share`,
+  DOCUMENTS_TRASH: '/api/documents/trash',
+  DOCUMENTS_UNDELETE: (docId: string) => `/api/documents/${docId}/undelete`,
 
   // Health
   HEALTH: '/health',
@@ -79,6 +83,8 @@ export interface EditDocumentResponse {
     size?: 'a4' | 'letter';
     orientation?: 'portrait' | 'landscape';
   };
+  insert_mode?: 'replace' | 'append' | 'prepend';
+  append_mode?: boolean;
 }
 
 export interface EditInstruction {
@@ -111,6 +117,36 @@ export interface RAGStatus {
   chunks_count: number;
   last_indexed?: string;
   message?: string;
+}
+
+// RAG Chat Types
+export interface RAGChatRequest {
+  doc_id: string;
+  query: string;
+  top_k?: number;
+}
+
+export interface RAGChatResponse {
+  answer: string;
+  sources: string[];
+  chunks_used: number;
+}
+
+// Document list item returned by listDocuments()
+export interface DocumentListItem {
+  id: string;
+  title: string;
+  created_at: string;
+  updated_at: string;
+  elements_count: number;
+}
+
+// Health check response
+export interface HealthCheckResponse {
+  status: string;
+  version?: string;
+  database?: string;
+  ai_engine?: string;
 }
 
 // API Response Types
@@ -243,6 +279,7 @@ export interface DocumentVersion {
   doc_id: string;
   title: string;
   created_at: string;
+  version_number?: number;
 }
 
 export interface VersionDetailResponse extends DocumentVersion {
@@ -260,4 +297,56 @@ export interface ShareResponse {
   link: string;
   qr_code: string;
   expires_at?: string;
+}
+
+// Smart Edit Types (LLM-only universal document control)
+export interface ChatTurn {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+export interface PageOperation {
+  action: 'add_pages' | 'delete_page' | 'insert_page' | 'move_page';
+  count?: number;
+  page_number?: number;
+  after_page?: number;
+  from_page?: number;
+  to_page?: number;
+  content_hint?: string;
+}
+
+export interface SmartEditResponse {
+  action_type: 'html_update' | 'page_operation' | 'answer' | 'clarify';
+  html?: string;
+  page_operation?: PageOperation;
+  insert_mode?: 'replace' | 'append' | 'prepend' | 'insert_at_page';
+  target_page_index?: number;
+  page_settings?: {
+    size?: 'a4' | 'letter';
+    orientation?: 'portrait' | 'landscape';
+    margins?: { top: number; bottom: number; left: number; right: number };
+    headerSize?: number;
+    footerSize?: number;
+  };
+  message: string;
+  answer?: string;
+  append_mode?: boolean;
+}
+
+// Planner Types
+export interface PlanStep {
+  id: number;
+  action: string;
+  description: string;
+  params?: any;
+}
+
+export interface PlannerRequest {
+  instruction: string;
+  model?: string;
+}
+
+export interface PlannerResponse {
+  goal: string;
+  steps: PlanStep[];
 }

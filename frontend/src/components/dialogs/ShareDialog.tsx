@@ -6,10 +6,9 @@ import {
     DialogHeader,
     DialogTitle,
     DialogDescription,
-    DialogFooter
-} from './ui/dialog';
-import { Button } from './ui/button';
-import { Input } from './ui/input';
+} from '@/components/ui/dialog';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import {
     Link,
     QrCode,
@@ -19,7 +18,7 @@ import {
     X,
     Loader2
 } from 'lucide-react';
-import { Label } from './ui/label';
+import { Label } from '@/components/ui/label';
 import { cn } from '@/lib/utils';
 import { apiClient } from '@/lib/api';
 import { toast } from 'sonner';

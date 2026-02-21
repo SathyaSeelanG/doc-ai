@@ -10,8 +10,8 @@ psycopg2-binary==2.9.9
 alembic==1.13.1
 
 # AI APIs
-groq==0.4.1
-google-genai==0.3.0
+groq>=0.5.0
+google-genai>=0.4.0
 
 # Utilities
 pydantic==2.5.3
@@ -27,9 +27,13 @@ beautifulsoup4==4.12.3
 qrcode==7.4.2
 
 # RAG / Vector Search
-chromadb==0.4.24
+chromadb>=0.5.0
 sentence-transformers==2.7.0
+numpy<2.0.0
 tiktoken==0.7.0
 
 # SSE streaming
 sse-starlette==2.1.0
+
+# Rate limiting
+slowapi==0.1.9

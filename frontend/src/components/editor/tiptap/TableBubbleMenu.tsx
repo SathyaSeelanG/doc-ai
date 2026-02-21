@@ -16,9 +16,9 @@ import {
     ArrowDownToLine,
     Sparkles
 } from 'lucide-react';
-import { Button } from '../ui/button';
-import { Separator } from '../ui/separator';
-import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover';
+import { Button } from '@/components/ui/button';
+import { Separator } from '@/components/ui/separator';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { toast } from 'sonner';
 import { apiClient } from '@/lib/api';
 import { useDocumentStore } from '@/stores/documentStore';

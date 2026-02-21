@@ -7,11 +7,13 @@ so routes (routes/ai.py, routes/documents.py) require zero changes.
 
 import re
 import json
+import asyncio
 import logging
 from datetime import datetime
 from typing import Dict, Any, Optional
 
-from models import EditInstruction, Document
+from models import EditInstruction, Document, SmartEditLLMResponse
+from pydantic import ValidationError as PydanticValidationError
 from services.llm_provider import get_llm_provider, GEMINI_MODEL_MAP, _GEMINI_AVAILABLE
 from services.command_processor import CommandProcessor
 from services.content_generator import ContentGenerator
@@ -26,6 +28,47 @@ class AIService:
     Facade for all AI capabilities.
     Routes delegate only to this class; all heavy logic lives in the focused modules.
     """
+
+    # ── Shared HTML normaliser ─────────────────────────────────────────────────
+    @staticmethod
+    def normalize_page_html(html: str) -> str:
+        """
+        Normalize page-break separators so both edit_document and smart_edit_document
+        always return the same <hr class="page-break"> format to the frontend.
+
+        Converts TipTap <div data-type="page">...</div> wrappers to HR-separated
+        content, which the frontend splitIntoPages() + toPageDiv() handles correctly.
+        """
+        if 'data-type="page"' not in html and "data-type='page'" not in html:
+            return html  # already in HR format or single page
+
+        import re as _re
+        pages: list[str] = []
+        search_from = 0
+        page_open = _re.compile(r'<div[^>]*data-type=["\']page["\'][^>]*>', _re.IGNORECASE)
+        while True:
+            m = page_open.search(html, search_from)
+            if not m:
+                break
+            depth, pos = 1, m.end()
+            while pos < len(html) and depth > 0:
+                next_open  = html.find('<div', pos)
+                next_close = html.find('</div>', pos)
+                if next_close == -1:
+                    break
+                if next_open != -1 and next_open < next_close:
+                    depth += 1
+                    pos = next_open + 4
+                else:
+                    depth -= 1
+                    pos = next_close + 6
+            # Extract inner content of the page div
+            inner = html[m.end():pos - 6].strip()
+            if inner:
+                pages.append(inner)
+            search_from = pos
+
+        return '<hr class="page-break">'.join(pages) if pages else html
 
     def __init__(self):
         self._command_processor = CommandProcessor()
@@ -46,8 +89,8 @@ class AIService:
     ) -> EditInstruction:
         return await self._command_processor.process_command(command, document, element_id)
 
-    async def generate_initial_content(self, prompt: str) -> str:
-        return await self._content_generator.generate_initial_content(prompt)
+    async def generate_initial_content(self, prompt: str, model: str = "groq") -> str:
+        return await self._content_generator.generate_initial_content(prompt, model)
 
     async def generate_content(
         self,
@@ -80,54 +123,290 @@ class AIService:
         Routes to Groq or Gemini based on the `model` parameter.
         """
         try:
-            # Strip HTML tags to reduce token count
-            clean_text = re.sub(r'<[^>]+>', ' ', html)
-            clean_text = re.sub(r'\s+', ' ', clean_text).strip()
+            # ── HTML cleaning helper ───────────────────────────────────────────
+            def clean_html_maintaining_structure(html_content: str) -> str:
+                html_content = re.sub(r'<script\b[^>]*>([\s\S]*?)</script>', '', html_content, flags=re.IGNORECASE)
+                html_content = re.sub(r'<style\b[^>]*>([\s\S]*?)</style>', '', html_content, flags=re.IGNORECASE)
+                html_content = re.sub(r'<!--[\s\S]*?-->', '', html_content)
+                html_content = re.sub(r'\s+', ' ', html_content)
+                allowed_tags = {
+                    'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'p', 'br', 'hr',
+                    'ul', 'ol', 'li', 'table', 'thead', 'tbody', 'tr', 'th', 'td',
+                    'blockquote', 'b', 'i', 'u', 'strong', 'em', 'code', 'pre'
+                }
+                tag_pattern = re.compile(r'</?([a-z0-9]+)([^>]*)>', re.IGNORECASE)
+                def replace_tag(match):
+                    tag_name = match.group(1).lower()
+                    return match.group(0) if tag_name in allowed_tags else ' '
+                cleaned = tag_pattern.sub(replace_tag, html_content)
+                cleaned = re.sub(r'\s(style|id|width|height)=["\'][^"\']*["\']', '', cleaned, flags=re.IGNORECASE)
+                return cleaned.strip()
 
-            MAX_INPUT_CHARS = 6000
-            if len(clean_text) > MAX_INPUT_CHARS:
+            # ── Page splitter: handles both TipTap page-div and HR formats ────
+            def split_html_into_pages(html_content: str) -> list:
+                """Split HTML into page chunks, supporting both TipTap and AI output formats."""
+                # TipTap format: <div data-type="page">...</div>
+                if 'data-type="page"' in html_content or "data-type='page'" in html_content:
+                    # Use a greedy-safe regex that matches nested tags by counting depth
+                    pages = []
+                    search_from = 0
+                    page_open = re.compile(r'<div[^>]*data-type=["\']page["\'][^>]*>', re.IGNORECASE)
+                    while True:
+                        m = page_open.search(html_content, search_from)
+                        if not m:
+                            break
+                        start = m.start()
+                        # Find matching closing </div> by tracking depth
+                        depth = 1
+                        pos = m.end()
+                        while pos < len(html_content) and depth > 0:
+                            next_open = html_content.find('<div', pos)
+                            next_close = html_content.find('</div>', pos)
+                            if next_close == -1:
+                                break
+                            if next_open != -1 and next_open < next_close:
+                                depth += 1
+                                pos = next_open + 4
+                            else:
+                                depth -= 1
+                                pos = next_close + 6
+                        pages.append(html_content[start:pos])
+                        search_from = pos
+                    if pages:
+                        return pages
+                # AI output format: separated by <hr class="page-break">
+                # Tolerant pattern handles extra whitespace, attribute ordering, self-closing
+                hr_pattern = r'<hr[^>]*class=["\']page-break["\'][^>]*/?>'
+                parts = re.split(hr_pattern, html_content, flags=re.IGNORECASE)
+                return [p.strip() for p in parts if p.strip()]
+
+            # ── Heading extractor: returns list of {level, text, page} ────────
+            def extract_headings_with_pages(html_content: str) -> list:
+                pages = split_html_into_pages(html_content)
+                headings = []
+                for page_idx, page_html in enumerate(pages):
+                    for m in re.finditer(
+                        r'<(h[1-6])[^>]*>(.*?)</\1>',
+                        page_html,
+                        re.IGNORECASE | re.DOTALL,
+                    ):
+                        text = re.sub(r'<[^>]+>', '', m.group(2)).strip()
+                        if text:
+                            headings.append({
+                                'level': int(m.group(1)[1]),
+                                'text': text,
+                                'page': page_idx + 1,
+                            })
+                return headings
+
+            # ── JSON string repair helper ──────────────────────────────────────
+            def repair_json_strings(s: str) -> str:
+                result = []
+                in_string = False
+                escape_next = False
+                for ch in s:
+                    if escape_next:
+                        result.append(ch)
+                        escape_next = False
+                        continue
+                    if ch == '\\':
+                        escape_next = True
+                        result.append(ch)
+                        continue
+                    if ch == '"':
+                        in_string = not in_string
+                        result.append(ch)
+                        continue
+                    if in_string:
+                        if ch == '\n':
+                            result.append('\\n')
+                            continue
+                        if ch == '\r':
+                            result.append('\\r')
+                            continue
+                        if ch == '\t':
+                            result.append('\\t')
+                            continue
+                    result.append(ch)
+                return ''.join(result)
+
+            clean_text = clean_html_maintaining_structure(html)
+
+            MAX_INPUT_CHARS = 12000
+            _truncated = len(clean_text) > MAX_INPUT_CHARS
+            if _truncated:
                 clean_text = clean_text[:MAX_INPUT_CHARS] + "\n\n[... document truncated ...]"
                 logger.info(f"⚠️  Document truncated to {MAX_INPUT_CHARS} chars")
 
-            # Detect insertion intent
+            # ── Intent detection ──────────────────────────────────────────────
             instr_lower = instruction.lower()
-            prepend_keywords = [
-                'first page', 'beginning', 'at the start', 'at the top',
-                'before everything', 'before the', 'prepend', 'title page',
-                'cover page', 'front page',
-            ]
-            append_keywords = [
-                'add ', 'append ', 'insert ', 'new page', 'add page',
-                'add a page', 'add three', 'add 3', 'add two', 'add 2',
-                'add the', 'at the end', 'after', 'last page',
-            ]
 
-            is_prepend = any(kw in instr_lower for kw in prepend_keywords)
-            is_append  = (not is_prepend) and any(kw in instr_lower for kw in append_keywords)
-
-            if is_prepend:
-                insert_mode_value = "prepend"
-                task_desc = (
-                    "The user wants to ADD new content at the BEGINNING of the document "
-                    "(e.g. a title page, cover page). Generate ONLY the new content to prepend."
-                )
-                insert_position = "BEGINNING (before all existing content)"
-            elif is_append:
-                insert_mode_value = "append"
-                task_desc = (
-                    "The user wants to ADD new content at the END of the document. "
-                    "Generate ONLY the new content to append."
-                )
-                insert_position = "END (after all existing content)"
+            # Handle explicit selection edits first
+            if instruction.startswith("EDIT_SELECTION:"):
+                instruction = instruction.replace("EDIT_SELECTION:", "").strip()
+                instr_lower = instruction.lower()
+                is_fragment = True
+                is_prepend = is_append = is_insert_at_page = False
+                target_page_num = None
             else:
-                insert_mode_value = "replace"
-                task_desc = None
-                insert_position = None
+                is_fragment = False
 
-            if is_prepend or is_append:
+                # 1. Page-specific insertion: "page 2", "second page", "on page 3", etc.
+                page_num_pattern = re.compile(
+                    r'\b(?:on\s+)?(?:page|pg\.?)\s*(\d+)\b'
+                    r'|\b(second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)\s+page\b',
+                    re.IGNORECASE
+                )
+                word_to_num = {
+                    'second': 2, 'third': 3, 'fourth': 4, 'fifth': 5,
+                    'sixth': 6, 'seventh': 7, 'eighth': 8, 'ninth': 9, 'tenth': 10
+                }
+                page_match = page_num_pattern.search(instr_lower)
+                if page_match:
+                    if page_match.group(1):
+                        target_page_num = int(page_match.group(1))
+                    else:
+                        target_page_num = word_to_num.get(page_match.group(2).lower(), 2)
+                    is_insert_at_page = True
+                    is_prepend = is_append = False
+                else:
+                    is_insert_at_page = False
+                    target_page_num = None
+
+                    # 2. Prepend detection
+                    prepend_keywords = [
+                        'first page', 'beginning', 'at the start', 'at the top',
+                        'before everything', 'before the', 'prepend', 'title page',
+                        'cover page', 'front page',
+                    ]
+                    # 3. Append detection — "insert " removed (too ambiguous)
+                    append_keywords = [
+                        'add ', 'append ', 'new page', 'add page',
+                        'add a page', 'add three', 'add 3', 'add two', 'add 2',
+                        'add the', 'at the end', 'after the last', 'last page',
+                    ]
+                    is_prepend = any(kw in instr_lower for kw in prepend_keywords)
+                    is_append  = (not is_prepend) and any(kw in instr_lower for kw in append_keywords)
+
+                # Fragment heuristic (only when no explicit mode detected)
+                if not (is_prepend or is_append or is_insert_at_page):
+                    is_fragment = len(clean_text) < 1000
+
+            # 4. Page settings detection
+            page_settings_keywords = [
+                'landscape', 'portrait', 'a4', 'letter', 'margins', 'margin',
+                'narrow margins', 'wide margins', 'header size', 'footer size',
+                'page size', 'page orientation', 'page setup',
+            ]
+            is_page_settings = any(kw in instr_lower for kw in page_settings_keywords)
+
+            # 5. TOC detection — instruction asks to update/create table of contents
+            toc_subject_keywords = ['table of contents', 'table of content', 'toc', 'contents page', 'index page']
+            toc_action_keywords  = ['update', 'fix', 'correct', 'create', 'generate', 'add', 'change', 'real', 'accurate', 'with']
+            is_toc = (
+                any(kw in instr_lower for kw in toc_subject_keywords) and
+                any(kw in instr_lower for kw in toc_action_keywords)
+            )
+            toc_heading_block = ''
+            if is_toc:
+                headings = extract_headings_with_pages(html)
+                if headings:
+                    lines = [f"  Page {h['page']}: {'  ' * (h['level'] - 1)}H{h['level']} — {h['text']}" for h in headings]
+                    toc_heading_block = (
+                        '\n\nDOCUMENT HEADINGS (use these EXACT texts and page numbers for the TOC — do NOT invent or change them):\n'
+                        + '\n'.join(lines)
+                    )
+
+            # ── Prompt construction ───────────────────────────────────────────
+            page_settings_schema = (
+                '"page_settings": {'
+                '"size": "a4" or "letter" or null, '
+                '"orientation": "portrait" or "landscape" or null, '
+                '"margins": {"top": mm, "bottom": mm, "left": mm, "right": mm} or null, '
+                '"headerSize": mm or null, '
+                '"footerSize": mm or null'
+                '}'
+            ) if is_page_settings else '"page_settings": null'
+
+            if is_fragment:
+                prompt = f"""You are DocuMate AI.
+INSTRUCTION: {instruction}
+SELECTED TEXT TO EDIT:
+{clean_text}
+
+TASK: The user has SELECTED a specific snippet of text. Rewrite ONLY this snippet based on the instruction.
+Do NOT add page breaks, title pages, or conversational filler.
+Return JUST the HTML for the modified fragment.
+
+FORMATTING:
+- Maintain valid HTML tags (p, ul, table, etc) suitable for the content.
+- NO <hr class="page-break"> tags.
+- NO <html> or <body> tags.
+
+OUTPUT ONLY JSON:
+{{
+  "html": "...",
+  "message": "Start with 'Updated selection:'",
+  "insert_mode": "replace_selection",
+  "page_settings": null
+}}
+"""
+            elif is_insert_at_page:
+                existing_pages = split_html_into_pages(html)
+                page_count = len(existing_pages)
+                clamped_idx = min(max(target_page_num - 1, 0), page_count)
                 prompt = f"""You are DocuMate AI, a document assistant.
 
 INSTRUCTION: {instruction}
+
+DOCUMENT STRUCTURE:
+- This document currently has {page_count} page(s).
+- You are inserting content AT page position {target_page_num} (1-based).
+- The new page will be inserted BEFORE the existing content at that position.
+
+EXISTING DOCUMENT CONTENT (for context only — do NOT include this in your output):
+{clean_text}
+
+TASK:
+Generate ONLY the NEW page content to insert at position {target_page_num}.
+Do NOT repeat or include any existing document content in the "html" field.
+Do NOT include page break tags (<hr class="page-break">) — the system will handle positioning.
+
+MANDATORY FORMATTING RULES:
+
+1. TITLES & HEADINGS:
+   - Every <h1> MUST have: style="text-align:center; font-weight:bold; font-size:2em; margin:40px 0 20px;"
+   - Every <h2> MUST have: style="font-weight:bold; font-size:1.4em; margin:20px 0 10px;"
+
+2. TABLES:
+   - <table> MUST have: style="border-collapse:collapse; width:100%; margin:20px 0;"
+   - <th> MUST have: style="border:1px solid #333; padding:10px 14px; background:#f0f0f0; font-weight:bold; text-align:left;"
+   - <td> MUST have: style="border:1px solid #333; padding:10px 14px; text-align:left;"
+
+Output ONLY a valid JSON object (no markdown, no code fences):
+{{
+  "message": "Inserted new content at page {target_page_num}.",
+  "html": "<only the NEW page html content>",
+  "insert_mode": "insert_at_page",
+  "target_page_index": {clamped_idx},
+  "page_settings": null
+}}
+"""
+            elif is_prepend or is_append:
+                insert_mode_value = "prepend" if is_prepend else "append"
+                if is_prepend:
+                    task_desc = (
+                        "The user wants to ADD new content at the BEGINNING of the document "
+                        "(e.g. a title page, cover page). Generate ONLY the new content to prepend."
+                    )
+                else:
+                    task_desc = (
+                        "The user wants to ADD new content at the END of the document. "
+                        "Generate ONLY the new content to append."
+                    )
+                prompt = f"""You are DocuMate AI, a document assistant.
+
+INSTRUCTION: {instruction}{toc_heading_block}
 
 EXISTING DOCUMENT CONTENT (for context only — do NOT include this in your output):
 {clean_text}
@@ -136,87 +415,237 @@ TASK:
 {task_desc}
 Do NOT repeat or include any existing document content in the "html" field.
 
-PAGE SEPARATION RULE:
-- If adding multiple pages, separate each page with: <hr class="page-break">
-- Each page must be a self-contained HTML block.
-- The pages will be inserted at the {insert_position}.
+MANDATORY FORMATTING RULES (violating any rule is an error):
 
-Output ONLY a valid JSON object:
+1. PAGE BREAKS:
+   - Every new page/section MUST start with <hr class="page-break"> between it and the previous one.
+   - If you are generating 3 pages, output exactly 2 <hr class="page-break"> tags to separate them.
+
+2. TITLES & HEADINGS:
+   - Every <h1> MUST have: style="text-align:center; font-weight:bold; font-size:2em; margin:40px 0 20px;"
+   - Every <h2> MUST have: style="font-weight:bold; font-size:1.4em; margin:20px 0 10px;"
+   - A title page should contain the centered bold <h1> and NOTHING else.
+
+3. TABLES (Index/Contents page):
+   - <table> MUST have: style="border-collapse:collapse; width:100%; margin:20px 0;"
+   - <th> MUST have: style="border:1px solid #333; padding:10px 14px; background:#f0f0f0; font-weight:bold; text-align:left;"
+   - <td> MUST have: style="border:1px solid #333; padding:10px 14px; text-align:left;"
+   - Always include S.No., Title, and Page No. columns.
+
+4. ABSTRACT:
+   - Must contain at least 3 detailed paragraphs (minimum 150 words total):
+     (a) Background/problem statement and motivation
+     (b) Proposed solution, system design, and methodology
+     (c) Expected outcomes, significance and future scope
+   - Do NOT write a single short paragraph.
+
+Output ONLY a valid JSON object (no markdown, no code fences):
 {{
   "message": "Describe what new pages you added and where.",
-  "html": "<only the NEW html content>",
-  "insert_mode": "{insert_mode_value}"
+  "html": "<only the NEW html content, with all formatting rules applied>",
+  "insert_mode": "{insert_mode_value}",
+  "page_settings": null
 }}
 """
             else:
+                page_settings_note = (
+                    "\n5. PAGE SETTINGS: If the instruction changes page layout (e.g. landscape, margins, A4/letter), "
+                    "return the appropriate page_settings fields. Use mm for margin/header/footer values."
+                ) if is_page_settings else ""
                 prompt = f"""You are DocuMate AI, a comprehensive document assistant.
 
-INSTRUCTION: {instruction}
+INSTRUCTION: {instruction}{toc_heading_block}
 
-DOCUMENT CONTENT (plain text extracted from HTML):
+DOCUMENT CONTENT (HTML structure preserved for context):
 {clean_text}
 
 TASK:
 1. Decide if the instruction requires a document modification or just an explanation/answer.
 2. If modifying: rewrite the relevant section using valid semantic HTML.
-   - Use rich formatting: headings, lists, tables, emphasis, separators.
-3. PAGE SEPARATION RULE (CRITICAL):
-   - If the user requests MULTIPLE PAGES, separate each page's content with: <hr class="page-break">
-4. Response rules:
-   - "message": A detailed, helpful explanation of what you did OR a direct answer.
-   - "html": The full updated HTML body content.
-   - Do NOT use generic phrases. Be specific.
-5. Output ONLY a valid JSON object. No markdown code blocks.
+
+MANDATORY FORMATTING RULES — apply to ALL HTML output (no exceptions):
+
+1. PAGE BREAKS: <hr class="page-break"> separates every major section/page.
+
+2. HEADINGS (inline style REQUIRED):
+   H1: style="text-align:center; font-weight:800; font-size:3em; margin:50px 0 30px; color:#1a202c; letter-spacing:-0.02em; line-height:1.2;"
+   H2: style="font-weight:700; font-size:1.8em; margin:30px 0 15px; color:#2d3748; border-bottom:2px solid #e2e8f0; padding-bottom:8px;"
+   H3: style="font-weight:600; font-size:1.3em; margin:20px 0 10px; color:#374151;"
+
+3. PARAGRAPHS: style="font-size:1.05em; line-height:1.8; color:#374151; margin-bottom:16px; text-align:justify;"
+
+4. TABLES — inline style on EVERY tag (plain <table> with no style is WRONG):
+   <table style="border-collapse:collapse; width:100%; margin:24px 0; border:1px solid #cbd5e1;">
+   <th style="background:#1e293b; color:#fff; padding:12px 16px; font-weight:700; text-align:left; border:1px solid #334155; text-transform:uppercase; font-size:0.9em;">
+   <td style="padding:12px 16px; color:#374151; border:1px solid #cbd5e1; vertical-align:top;">
+
+5. LISTS:
+   <ul style="margin:16px 0 16px 24px; list-style-type:disc;">
+   <li style="margin-bottom:8px; line-height:1.7; color:#374151;">
+
+6. CODE BLOCKS:
+   <pre style="background:#0f172a; color:#e2e8f0; padding:20px; border-radius:8px; margin:20px 0; overflow-x:auto; font-size:0.9em;">
+   <code style="font-family:'Courier New',monospace;">
+
+7. BLOCKQUOTES: <blockquote style="border-left:4px solid #6366f1; background:#f5f3ff; padding:12px 16px; margin:20px 0; border-radius:0 6px 6px 0; color:#4a5568; font-style:italic;">
+
+8. COVER PAGE CENTERING: Add data-content-align='center' to <div data-type='page'> when user asks to center title on a page. Remove all empty <p></p> from that page.
+{page_settings_note}
+
+9. Output ONLY a valid JSON object. No markdown code blocks.
 
 OUTPUT FORMAT:
 {{
   "message": "...",
   "html": "...",
-  "insert_mode": "replace"
+  "insert_mode": "replace | append | prepend | insert_at_page",
+  "target_page_index": 0,
+  {page_settings_schema}
 }}
 """
 
-            system = (
-                "You are DocuMate AI. Output ONLY valid JSON with keys "
-                "'message', 'html', and 'insert_mode'. "
-                "insert_mode must be one of: prepend, append, replace."
-            )
+            # ── SYSTEM PROMPT SELECTION ────────────────────────────────────────
+
+            is_resume_instruction = bool(re.search(r'\b(resume|cv|curriculum vitae|biodata)\b', instruction.lower()))
+
+            if is_resume_instruction:
+                system = (
+                    "You are DocuMate AI, updates career documents. Target a Premium, Modern Resume Layout.\n"
+                    "Output ONLY valid JSON with exactly these keys: 'message', 'html', 'insert_mode', 'page_settings'.\n"
+                    "FORMATTING RULES FOR RESUMES:\n"
+                    "1. LAYOUT: Use an invisible 2-column TABLE for structure if reformatting the whole document.\n"
+                    "   - Left (Skills/Contact) vs Right (Experience) split is preferred for modern looks.\n"
+                    "2. NO TABLE OF CONTENTS.\n"
+                    "3. STYLE:\n"
+                    "   - H1: Bold, centered or left-aligned, large.\n"
+                    "   - H2: Uppercase, border-bottom, distinct color.\n"
+                    "   - Use <ul> for cleaner lists.\n"
+                    "4. Output valid HTML only.\n"
+                    "5. page_settings: set to null unless the user explicitly asks for a page size/orientation change."
+                )
+            else:
+                system = (
+                    "You are DocuMate AI, an expert document formatter. "
+                    "Output ONLY valid JSON with exactly these keys: 'message', 'html', 'insert_mode', 'target_page_index', 'page_settings'. "
+                    "insert_mode must be one of: prepend, append, replace, insert_at_page. "
+                    "target_page_index: integer (0-based) if insert_at_page is selected, else null. "
+                    "page_settings: object with nullable fields {size, orientation, margins, headerSize, footerSize} "
+                    "— only populate if the instruction explicitly asks for a page layout change, else null. "
+                    "STRICT HTML FORMATTING RULES (always apply, no exceptions):\n"
+                    "1. PAGE BREAKS: Every distinct section/page MUST be separated by <hr class=\"page-break\">.\n"
+                    "2. TYPOGRAPHY:\n"
+                    "   - H1: style=\"text-align:center; font-weight:800; font-size:3em; margin:50px 0 30px; color:#1a202c; letter-spacing:-0.02em; line-height:1.2;\"\n"
+                    "   - H2: style=\"font-weight:700; font-size:2em; margin:35px 0 20px; color:#2d3748; border-bottom:2px solid #2d3748; padding-bottom:10px;\"\n"
+                    "   - P: style=\"font-size:1.1em; line-height:1.8; color:#4a5568; margin-bottom:20px; text-align:justify;\"\n"
+                    "3. COVER PAGE / TITLE PAGE VERTICAL CENTERING:\n"
+                    "   - If the instruction asks to center a title on a page (e.g. 'center on the page', 'center of the first page', 'title page'), "
+                    "add attribute data-content-align='center' to the <div data-type='page'> element of that page.\n"
+                    "   - Example: <div data-type='page' data-content-align='center' class='page'>...<h1 style='text-align:center; font-size:4em; font-weight:800;'>Title</h1>...</div>\n"
+                    "   - Remove ALL empty <p></p> paragraphs from a cover page — they are not needed when data-content-align='center' is set.\n"
+                    "4. TABLES:\n"
+                    "   - TABLE: style=\"border-collapse:collapse; width:100%; margin:30px 0; border:1px solid #e2e8f0;\"\n"
+                    "   - TH: style=\"background:#2c3e50; color:white; padding:15px; font-weight:bold; text-align:left; text-transform:uppercase; font-size:0.9em; letter-spacing:0.05em;\"\n"
+                    "   - TD: style=\"border-bottom:1px solid #e2e8f0; padding:15px; color:#4a5568; font-size:1em;\"\n"
+                    "5. ABSTRACTS: min 3 paragraphs (Background, Method, Results). Min 200 words."
+                )
 
             use_gemini = model in GEMINI_MODEL_MAP and _GEMINI_AVAILABLE
             logger.info(
                 f"{'🔮 Gemini' if use_gemini else '⚡ Groq'}: "
-                f"{'model=' + GEMINI_MODEL_MAP.get(model, '') if use_gemini else self.model}"
+                f"{'model=' + GEMINI_MODEL_MAP.get(model, '') if use_gemini else self.model} | "
+                f"Resume={is_resume_instruction} | InsertAtPage={is_insert_at_page} | PageSettings={is_page_settings}"
             )
 
-            content = self._provider.complete(
+            content = await self._provider.complete(
                 system=system,
                 user=prompt,
                 model=model,
                 temperature=0.3,
                 max_tokens=4096,
-                json_mode=not use_gemini,
+                json_mode=True,
             )
 
             logger.info(f"✅ Document edited: {content[:100]}...")
 
             try:
-                result = json.loads(content)
+                # ── JSON cleaning / repair ─────────────────────────────────────────
+                cleaned = content.strip()
+
+                if cleaned.startswith('```'):
+                    cleaned = re.sub(r'^```(?:json)?\s*', '', cleaned, flags=re.IGNORECASE)
+                    cleaned = re.sub(r'\s*```\s*$', '', cleaned)
+                    cleaned = cleaned.strip()
+
+                if not cleaned.startswith('{'):
+                    m = re.search(r'\{.*\}', cleaned, re.DOTALL)
+                    if m:
+                        cleaned = m.group(0).strip()
+
+                try:
+                    result = json.loads(cleaned)
+                except json.JSONDecodeError:
+                    repaired = repair_json_strings(cleaned)
+                    result = json.loads(repaired)
+
                 if "html" not in result:
                     result["html"] = html
+                    result["edit_failed"] = True
+                    result["message"] = "The AI could not process this instruction. Please rephrase or try a more specific command."
                 if "message" not in result:
                     result["message"] = "Document updated."
                 if "insert_mode" not in result:
-                    old_append = result.get("append_mode", False)
                     result["insert_mode"] = (
-                        "append" if old_append else
-                        "prepend" if is_prepend else "replace"
+                        "prepend" if is_prepend else
+                        "append" if is_append else
+                        "insert_at_page" if is_insert_at_page else
+                        "replace"
                     )
+
+                # ── HANDLE PAGE INSERTION LOGIC ────────────────────────────────────
+                # Case 1: Pre-detected page number insertion (from our own intent detection)
+                if is_insert_at_page and target_page_num is not None:
+                    # normalize_page_html handles nested <div>s correctly (depth-tracking)
+                    hr_html = AIService.normalize_page_html(html)
+                    existing_pages = split_html_into_pages(hr_html)
+                    clamped_idx = min(max(target_page_num - 1, 0), len(existing_pages))
+                    normalized = list(existing_pages)
+                    normalized.insert(clamped_idx, result["html"])
+                    result["html"] = '<hr class="page-break">'.join(normalized)
+                    result["insert_mode"] = "replace"
+                    result["message"] = f"Inserted new page at position {target_page_num}."
+                    logger.info(f"📄 Page inserted at index {clamped_idx} (1-based: {target_page_num}), total now {len(normalized)}")
+
+                # Case 2: AI itself chose insert_at_page (for general replace prompts)
+                elif result.get("insert_mode") == "insert_at_page":
+                    target_idx = result.get("target_page_index")
+                    if target_idx is not None and isinstance(target_idx, int):
+                        hr_html = AIService.normalize_page_html(html)
+                        existing_pages = split_html_into_pages(hr_html)
+                        normalized = list(existing_pages)
+                        clamped = min(max(target_idx, 0), len(normalized))
+                        normalized.insert(clamped, result["html"])
+                        result["html"] = '<hr class="page-break">'.join(normalized)
+                        result["insert_mode"] = "replace"
+                        result["message"] = f"Inserted content at page {target_idx + 1}."
+                        logger.info(f"📄 AI-chosen page insert at index {clamped}, total now {len(normalized)}")
+
+                # ── Pass through page_settings if present ──────────────────────
+                raw_settings = result.get("page_settings")
+                if raw_settings and isinstance(raw_settings, dict):
+                    # Only keep non-null values
+                    clean_settings = {k: v for k, v in raw_settings.items() if v is not None}
+                    result["page_settings"] = clean_settings if clean_settings else None
+                else:
+                    result["page_settings"] = None
+
                 result["append_mode"] = result["insert_mode"] == "append"
+                result["truncated"] = _truncated
+                logger.info(f"✅ Edit applied — mode={result.get('insert_mode')}, html_len={len(result.get('html',''))}, page_settings={result.get('page_settings')}")
                 return result
 
-            except json.JSONDecodeError:
-                logger.warning("⚠️  AI returned non-JSON, wrapping as plain response")
-                return {"html": html, "message": content, "insert_mode": "replace", "append_mode": False}
+            except json.JSONDecodeError as jde:
+                logger.warning(f"⚠️  AI returned non-JSON (parse error: {jde}). raw[:300]={content[:300]!r}")
+                return {"html": html, "message": content, "insert_mode": "replace", "append_mode": False, "page_settings": None}
 
         except Exception as e:
             logger.error(f"❌ Failed to edit document: {e}")
@@ -230,6 +659,7 @@ OUTPUT FORMAT:
                     ),
                     "append_mode": False,
                     "insert_mode": "replace",
+                    "page_settings": None,
                 }
             if "RESOURCE_EXHAUSTED" in error_msg or "429" in error_msg or "quota" in error_msg.lower():
                 delay_match = re.search(r'retry in (\d+)', error_msg, re.IGNORECASE)
@@ -242,8 +672,399 @@ OUTPUT FORMAT:
                     ),
                     "append_mode": False,
                     "insert_mode": "replace",
+                    "page_settings": None,
                 }
             raise ValueError(f"Failed to edit document: {error_msg}")
+
+    # ── smart_edit_document: LLM-only universal document control ──────────────
+
+    async def smart_edit_document(
+        self,
+        html: str,
+        instruction: str,
+        model: str = "groq",
+        chat_history: list = [],
+        cursor_page: int = 1,
+        total_pages: int = 1,
+        selection_text: str = "",
+    ) -> dict:
+        """
+        LLM-only smart document editing. Routes ALL messages through the LLM.
+        The LLM classifies intent and returns one of:
+          - "html_update":    content/formatting change (returns HTML)
+          - "page_operation": structural page change (add/delete/insert/move)
+          - "answer":         question about the document, no changes
+          - "clarify":        ambiguous instruction, asks for clarification
+        """
+        try:
+            # ── Helpers (duplicated from edit_document for self-containment) ──
+            def _clean_html(html_content: str) -> str:
+                html_content = re.sub(r'<script\b[^>]*>([\s\S]*?)</script>', '', html_content, flags=re.IGNORECASE)
+                html_content = re.sub(r'<style\b[^>]*>([\s\S]*?)</style>', '', html_content, flags=re.IGNORECASE)
+                html_content = re.sub(r'<!--[\s\S]*?-->', '', html_content)
+                html_content = re.sub(r'\s+', ' ', html_content)
+                allowed_tags = {
+                    'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'p', 'br', 'hr',
+                    'ul', 'ol', 'li', 'table', 'thead', 'tbody', 'tr', 'th', 'td',
+                    'blockquote', 'b', 'i', 'u', 'strong', 'em', 'code', 'pre', 'div'
+                }
+                tag_pattern = re.compile(r'</?([a-z0-9]+)([^>]*)>', re.IGNORECASE)
+                def replace_tag(match):
+                    tag_name = match.group(1).lower()
+                    return match.group(0) if tag_name in allowed_tags else ' '
+                cleaned = tag_pattern.sub(replace_tag, html_content)
+                cleaned = re.sub(r'\s(style|id|width|height)=["\'][^"\']*["\']', '', cleaned, flags=re.IGNORECASE)
+                return cleaned.strip()
+
+            def _split_pages(html_content: str) -> list:
+                if 'data-type="page"' in html_content or "data-type='page'" in html_content:
+                    pages = []
+                    search_from = 0
+                    page_open = re.compile(r'<div[^>]*data-type=["\']page["\'][^>]*>', re.IGNORECASE)
+                    while True:
+                        m = page_open.search(html_content, search_from)
+                        if not m:
+                            break
+                        start = m.start()
+                        depth = 1
+                        pos = m.end()
+                        while pos < len(html_content) and depth > 0:
+                            next_open = html_content.find('<div', pos)
+                            next_close = html_content.find('</div>', pos)
+                            if next_close == -1:
+                                break
+                            if next_open != -1 and next_open < next_close:
+                                depth += 1
+                                pos = next_open + 4
+                            else:
+                                depth -= 1
+                                pos = next_close + 6
+                        pages.append(html_content[start:pos])
+                        search_from = pos
+                    if pages:
+                        return pages
+                # Tolerant pattern handles extra whitespace, attribute ordering, self-closing
+                hr_pattern = r'<hr[^>]*class=["\']page-break["\'][^>]*/?>'
+                parts = re.split(hr_pattern, html_content, flags=re.IGNORECASE)
+                return [p.strip() for p in parts if p.strip()]
+
+            def _repair_json(s: str) -> str:
+                result = []
+                in_string = False
+                escape_next = False
+                for ch in s:
+                    if escape_next:
+                        result.append(ch)
+                        escape_next = False
+                        continue
+                    if ch == '\\':
+                        escape_next = True
+                        result.append(ch)
+                        continue
+                    if ch == '"':
+                        in_string = not in_string
+                        result.append(ch)
+                        continue
+                    if in_string:
+                        if ch == '\n':
+                            result.append('\\n')
+                            continue
+                        if ch == '\r':
+                            result.append('\\r')
+                            continue
+                        if ch == '\t':
+                            result.append('\\t')
+                            continue
+                    result.append(ch)
+                return ''.join(result)
+
+            # ── Build context blocks ───────────────────────────────────────────
+            clean_text = _clean_html(html)
+            _truncated = len(clean_text) > 12000
+            if _truncated:
+                clean_text = clean_text[:12000] + "\n\n[... document truncated ...]"
+
+            selection_block = (
+                f'Selected text (user has highlighted this): "{selection_text[:500]}"'
+                if selection_text.strip() else ""
+            )
+
+            history_block = "\n".join(
+                f"{'User' if t.get('role') == 'user' else 'Assistant'}: {t.get('content', '')[:300]}"
+                for t in (chat_history or [])[-10:]
+            ) or "(no previous conversation)"
+
+            # ── Static system prompt ───────────────────────────────────────────
+            system_prompt = (
+                "You are DocuMate AI — an intelligent document editing assistant.\n"
+                "Every user message falls into one of these categories:\n"
+                "  (A) A document command → return html_update or page_operation\n"
+                "  (B) A question about the document → return answer\n"
+                "  (C) An ambiguous instruction → return clarify\n\n"
+                "SPECIALIZED CONTENT RULES:\n"
+                "  - PROPOSED SOLUTION: When generating a \"Proposed Solution\", do NOT just say \"we will automate processes\". Instead, describe a specific multi-tier architecture, mention technologies like cloud storage, encryption, automated validation, and database schemas where appropriate.\n"
+                "  - EXISTING SYSTEM: When describing an \"Existing System\", focus on bottleneck analysis (e.g., latency, manual entry errors, lack of real-time visibility) to provide a strong rationale for the proposed changes.\n\n"
+                "MULTI-SECTION REQUESTS:\n"
+                "  If a user asks for multiple distinct items (e.g., \"add an abstract and a methodology\"), you MUST generate them as SEPARATE sections with their own headings.\n"
+                "  ALWAYS separate conceptually distinct sections with a `<hr class=\"page-break\">` if they are intended to be on different pages.\n\n"
+                "CONTENT INTELLIGENCE:\n"
+                "  - DO NOT generate generic \"filler\" content. \n"
+                "  - Study the DOCUMENT CONTENT provided. Your new content must be specific, using the same terminology, technical depth, and context as the existing text.\n"
+                "  - If the user asks for \"proposed solution\", analyze their problem and propose a logical, tailored technical architecture or process, even if not explicitly provided in the context. Be creative but professional.\n\n"
+                "If the instruction starts with 'ANSWER_ONLY:', ALWAYS return action_type 'answer' and do NOT modify the document.\n\n"
+                "═══════════════════════════════════════════════════════════\n"
+                "OUTPUT FORMAT — Always return a single valid JSON object:\n"
+                "═══════════════════════════════════════════════════════════\n"
+                '{\n'
+                '  "action_type": "html_update" | "page_operation" | "answer" | "clarify",\n'
+                '  "html": "<complete updated document HTML>",  // html_update only\n'
+                '  "page_operation": {                          // page_operation only\n'
+                '    "action": "add_pages" | "delete_page" | "insert_page" | "move_page",\n'
+                '    "count": N,        // add_pages: how many blank pages\n'
+                '    "page_number": N,  // delete_page: 1-based page to remove\n'
+                '    "after_page": N,   // insert_page: insert after this 1-based page\n'
+                '    "from_page": N,    // move_page: source page (1-based)\n'
+                '    "to_page": N,      // move_page: destination page (1-based)\n'
+                '    "content_hint": "blank"\n'
+                '  },\n'
+                '  "insert_mode": "replace" | "append" | "prepend" | "insert_at_page",\n'
+                '  "target_page_index": 0,   // insert_at_page: 0-based; else null\n'
+                '  "page_settings": null,    // or {size, orientation, margins, headerSize, footerSize}\n'
+                '  "message": "Short description of what was done",\n'
+                '  "answer": "Full answer text"  // answer/clarify only\n'
+                '}\n\n'
+                "═══════════════════════════════════════════════════════════\n"
+                "INTENT DECISION RULES\n"
+                "═══════════════════════════════════════════════════════════\n"
+                "page_operation (structural only — no content generated):\n"
+                "  'add 3 pages' → action: add_pages, count: 3\n"
+                "  'add two blank pages' → action: add_pages, count: 2\n"
+                "  'add a page' → action: add_pages, count: 1\n"
+                "  'delete page 5' → action: delete_page, page_number: 5\n"
+                "  'remove the last page' → action: delete_page, page_number: (use total_pages from context)\n"
+                "  'insert a blank page after page 2' → action: insert_page, after_page: 2\n"
+                "  'move page 3 to page 1' → action: move_page, from_page: 3, to_page: 1\n\n"
+                "html_update insert_mode=prepend (generates content, adds at beginning):\n"
+                "  'add a cover page with title X'\n"
+                "  'add a title page'\n\n"
+                "html_update insert_mode=append (generates content, adds at end):\n"
+                "  'add a conclusion page'\n"
+                "  'add a references section at the end'\n\n"
+                "html_update insert_mode=insert_at_page (generates content, inserts at specific page):\n"
+                "  'add a table of contents after page 1' → target_page_index: 1\n"
+                "  'insert a methodology section on page 3' → target_page_index: 2\n\n"
+                "html_update insert_mode=replace (modifies existing content):\n"
+                "  'improve this section', 'expand the introduction', 'fix the grammar'\n"
+                "  'make the title bold', 'add a column to the table'\n"
+                "  'convert the table to a bar chart' → replace table with Chart.js canvas HTML\n"
+                "  'format the code block' → wrap in <pre><code class='language-X'>...\n"
+                "  'make this landscape' → return same html + page_settings.orientation='landscape'\n\n"
+                "answer (no document changes):\n"
+                "  'what is this document about?', 'summarize section 2', 'how many pages?'\n"
+                "  Any instruction starting with 'ANSWER_ONLY:'\n\n"
+                "clarify (instruction too ambiguous):\n"
+                "  'make it better' → ask better in what way?\n\n"
+                "═══════════════════════════════════════════════════════════\n"
+                "STRUCTURAL REFERENCES\n"
+                "═══════════════════════════════════════════════════════════\n"
+                "  'this section' / 'this page' = content on the cursor page (from context)\n"
+                "  'the selected text' = use selection_text if provided\n"
+                "  'make it shorter/bolder/expand it' = refers to last modified content (from chat history)\n"
+                "  'the last page' = total_pages from context\n"
+                "  'after [Section Name]' = Identify the page containing [Section Name] from the provided HTML and set target_page_index to [that page index + 1]. \n\n"
+                "═══════════════════════════════════════════════════════════\n"
+                "HTML FORMATTING RULES — ALL RULES ARE MANDATORY (for html_update)\n"
+                "═══════════════════════════════════════════════════════════\n"
+                "VIOLATION OF ANY RULE IS AN ERROR. Apply every rule to every element.\n\n"
+                "1. PAGE BREAKS: <hr class=\"page-break\"> between pages. Every separate page MUST have one.\n\n"
+                "2. HEADINGS (inline style REQUIRED on every heading):\n"
+                "   H1: style=\"text-align:center; font-weight:800; font-size:3em; margin:50px 0 30px; color:#1a202c; letter-spacing:-0.02em; line-height:1.2;\"\n"
+                "   H2: style=\"font-weight:700; font-size:1.8em; margin:30px 0 15px; color:#2d3748; border-bottom:2px solid #e2e8f0; padding-bottom:8px;\"\n"
+                "   H3: style=\"font-weight:600; font-size:1.3em; margin:20px 0 10px; color:#374151;\"\n\n"
+                "3. PARAGRAPHS:\n"
+                "   P: style=\"font-size:1.05em; line-height:1.8; color:#374151; margin-bottom:16px; text-align:justify;\"\n\n"
+                "4. TABLES — inline style on EVERY tag is MANDATORY (a plain <table> with no style is WRONG):\n"
+                "   CORRECT: <table style=\"border-collapse:collapse; width:100%; margin:24px 0; border:1px solid #cbd5e1;\">\n"
+                "   CORRECT: <th style=\"background:#1e293b; color:#ffffff; padding:12px 16px; font-weight:700; text-align:left; font-size:0.9em; letter-spacing:0.05em; text-transform:uppercase; border:1px solid #334155;\">\n"
+                "   CORRECT: <td style=\"padding:12px 16px; color:#374151; font-size:1em; border:1px solid #cbd5e1; vertical-align:top;\">\n"
+                "   WRONG:   <table>  ← NEVER output a table without style attribute\n\n"
+                "5. LISTS:\n"
+                "   UL: style=\"margin:16px 0 16px 24px; list-style-type:disc;\"\n"
+                "   OL: style=\"margin:16px 0 16px 24px; list-style-type:decimal;\"\n"
+                "   LI: style=\"margin-bottom:8px; line-height:1.7; color:#374151;\"\n\n"
+                "6. CODE BLOCKS:\n"
+                "   PRE: style=\"background:#0f172a; color:#e2e8f0; padding:20px; border-radius:8px; overflow-x:auto; margin:20px 0; font-size:0.9em; line-height:1.6; border:1px solid #1e293b;\"\n"
+                "   CODE (inline): style=\"background:#f1f5f9; color:#0f172a; padding:2px 6px; border-radius:4px; font-size:0.88em; font-family:monospace;\"\n\n"
+                "7. BLOCKQUOTES:\n"
+                "   BLOCKQUOTE: style=\"border-left:4px solid #6366f1; background:#f5f3ff; padding:12px 16px; margin:20px 0; border-radius:0 6px 6px 0; color:#4a5568; font-style:italic;\"\n\n"
+                "8. IMAGES:\n"
+                "   IMG: style=\"max-width:100%; height:auto; display:block; margin:20px auto; border-radius:8px;\"\n\n"
+                "9. COVER PAGE VERTICAL CENTERING — When user says 'center on the page' or 'title in the middle':\n"
+                "   - Add data-content-align='center' to the <div data-type='page'> element of that page.\n"
+                "   - Remove ALL empty <p></p> from that page.\n"
+                "   CORRECT: <div data-type='page' data-content-align='center' class='page'><h1 style='text-align:center; font-size:4em; font-weight:800; color:#1a202c;'>Title</h1></div>\n"
+            )
+
+            # ── User prompt with per-request context ──────────────────────────
+            user_prompt = (
+                f"═══════════════════════════════════════\n"
+                f"DOCUMENT CONTEXT\n"
+                f"═══════════════════════════════════════\n"
+                f"Total pages: {total_pages}\n"
+                f"Cursor is on page: {cursor_page}\n"
+                + (f"{selection_block}\n" if selection_block else "")
+                + f"\nRECENT CONVERSATION (for multi-turn context):\n{history_block}\n\n"
+                f"═══════════════════════════════════════\n"
+                f"DOCUMENT CONTENT (HTML)\n"
+                f"═══════════════════════════════════════\n"
+                f"{clean_text}\n\n"
+                f"═══════════════════════════════════════\n"
+                f"INSTRUCTION: {instruction}\n"
+            )
+
+            # ── LLM call ──────────────────────────────────────────────────────
+            logger.info(
+                f"🧠 smart_edit: model={model} pages={total_pages} cursor={cursor_page} "
+                f"instruction={instruction[:60]!r}"
+            )
+
+            content = await self._provider.complete(
+                system=system_prompt,
+                user=user_prompt,
+                model=model,
+                temperature=0.3,
+                max_tokens=4096,
+                json_mode=True,
+            )
+
+            # ── JSON parsing ──────────────────────────────────────────────────
+            cleaned = content.strip()
+            if cleaned.startswith('```'):
+                cleaned = re.sub(r'^```(?:json)?\s*', '', cleaned, flags=re.IGNORECASE)
+                cleaned = re.sub(r'\s*```\s*$', '', cleaned)
+                cleaned = cleaned.strip()
+            if not cleaned.startswith('{'):
+                m = re.search(r'\{.*\}', cleaned, re.DOTALL)
+                if m:
+                    cleaned = m.group(0).strip()
+
+            try:
+                result = json.loads(cleaned)
+            except json.JSONDecodeError:
+                result = json.loads(_repair_json(cleaned))
+
+            # Validate the LLM response structure against our Pydantic schema.
+            # This catches hallucinated action_type values, wrong types, etc.
+            try:
+                validated = SmartEditLLMResponse(**result)
+                result = validated.model_dump()
+            except PydanticValidationError as ve:
+                logger.warning(f"⚠️  smart_edit: LLM returned invalid schema: {ve}")
+                return {
+                    'action_type': 'answer',
+                    'message': 'I had trouble processing that request. Please try rephrasing your instruction.',
+                    'answer': None,
+                    'page_settings': None,
+                    'truncated': _truncated,
+                }
+
+            # Ensure insert_mode default (not in SmartEditLLMResponse default)
+            result.setdefault('insert_mode', 'replace')
+
+            action_type = result.get('action_type', 'html_update')
+
+            # ── Handle insert_at_page reconstruction (html_update only) ───────
+            if action_type == 'html_update' and result.get('insert_mode') == 'insert_at_page':
+                target_idx = result.get('target_page_index')
+                if target_idx is not None and isinstance(target_idx, int):
+                    hr_html = AIService.normalize_page_html(html)
+                    existing_pages = _split_pages(hr_html)
+                    normalized = list(existing_pages)
+                    clamped = min(max(target_idx, 0), len(normalized))
+                    normalized.insert(clamped, result.get('html', ''))
+                    result['html'] = '<hr class="page-break">'.join(normalized)
+                    result['insert_mode'] = 'replace'
+                    result['message'] = f"Inserted content at page {target_idx + 1}."
+                    logger.info(f"📄 Smart edit: AI-chosen page insert at index {clamped}")
+
+            # ── Clean up page_settings ─────────────────────────────────────────
+            raw_settings = result.get('page_settings')
+            if raw_settings and isinstance(raw_settings, dict):
+                clean_settings = {k: v for k, v in raw_settings.items() if v is not None}
+                result['page_settings'] = clean_settings if clean_settings else None
+            else:
+                result['page_settings'] = None
+
+            result['append_mode'] = result.get('insert_mode') == 'append'
+
+            # ── Page operation bounds verification ─────────────────────────────
+            if action_type == 'page_operation':
+                op = result.get('page_operation') or {}
+                op_action = op.get('action')
+
+                if op_action == 'delete_page':
+                    if total_pages <= 1:
+                        logger.warning('smart_edit: delete_page requested on single-page doc — returning answer')
+                        return {
+                            'action_type': 'answer',
+                            'message': 'Cannot delete the only page.',
+                            'answer': 'The document only has one page, so it cannot be deleted.',
+                            'page_settings': None,
+                        }
+                    # Clamp page_number to [1, total_pages]
+                    if 'page_number' in op:
+                        op['page_number'] = max(1, min(op['page_number'], total_pages))
+
+                elif op_action == 'insert_page':
+                    # Clamp after_page to [0, total_pages]
+                    if 'after_page' in op:
+                        op['after_page'] = max(0, min(op['after_page'], total_pages))
+
+                elif op_action == 'move_page':
+                    # Clamp both page numbers to [1, total_pages]
+                    if 'from_page' in op:
+                        op['from_page'] = max(1, min(op['from_page'], total_pages))
+                    if 'to_page' in op:
+                        op['to_page'] = max(1, min(op['to_page'], total_pages))
+
+            # Surface edit_failed when html_update produced no html
+            if action_type == 'html_update' and not result.get('html'):
+                result['html'] = html
+                result['edit_failed'] = True
+                result.setdefault('message', 'The AI could not process this instruction. Please rephrase or try a more specific command.')
+
+            result['truncated'] = _truncated
+            logger.info(
+                f"✅ smart_edit done — action_type={action_type} "
+                f"insert_mode={result.get('insert_mode')} "
+                f"html_len={len(result.get('html') or '')}"
+            )
+            return result
+
+        except json.JSONDecodeError as jde:
+            logger.warning(f"⚠️  smart_edit: non-JSON response ({jde})")
+            return {
+                'action_type': 'answer',
+                'message': 'The AI returned an unexpected response. Please try again.',
+                'answer': 'I had trouble processing that request. Could you rephrase it?',
+                'page_settings': None,
+            }
+        except Exception as e:
+            logger.error(f"❌ smart_edit failed: {e}")
+            error_msg = str(e)
+            if "RESOURCE_EXHAUSTED" in error_msg or "429" in error_msg or "quota" in error_msg.lower():
+                delay_match = re.search(r'retry in (\d+)', error_msg, re.IGNORECASE)
+                delay_hint = f" Retry in ~{delay_match.group(1)}s." if delay_match else ""
+                return {
+                    'action_type': 'answer',
+                    'message': (
+                        f"⚠️ Gemini quota exceeded (free tier limit reached).{delay_hint} "
+                        "Switch to ⚡ Groq Llama in the model selector — it has no quota limits."
+                    ),
+                    'answer': None,
+                    'page_settings': None,
+                }
+            raise ValueError(f"Failed to process smart edit: {error_msg}")
 
     # ── generate_image stays here: simple URL builder ─────────────────────────
 

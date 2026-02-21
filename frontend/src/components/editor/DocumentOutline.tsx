@@ -5,7 +5,7 @@
 import { Editor } from '@tiptap/react';
 import { useEffect, useState } from 'react';
 import { ChevronRight, Hash } from 'lucide-react';
-import { cn } from '../lib/utils';
+import { cn } from '@/lib/utils';
 
 interface Heading {
     level: 1 | 2 | 3;
@@ -24,7 +24,7 @@ function extractHeadings(editor: Editor): Heading[] {
         if (node.type.name === 'heading' && node.attrs.level <= 3) {
             headings.push({
                 level: node.attrs.level as Heading['level'],
-                text:  node.textContent || '(empty)',
+                text: node.textContent || '(empty)',
                 pos,
             });
         }

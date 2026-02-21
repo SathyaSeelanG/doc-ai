@@ -12,6 +12,8 @@ once at service initialization to avoid cold-start delays on first request.
 """
 
 import logging
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
 from typing import List, Dict, Any, Optional
 
 from bs4 import BeautifulSoup
@@ -52,28 +54,38 @@ class RAGService:
     """
 
     def __init__(self):
+        self._available = False
+        self._embed_model = None
+        self._chroma_client = None
+        self._collection = None
+        
         chromadb, Settings, SentenceTransformer = _try_import_rag_deps()
 
         if chromadb is None:
-            self._available = False
-            logger.warning("⚠️  RAG service running in degraded mode (no vector search)")
+            logger.warning("⚠️  RAG service running in degraded mode (no vector search dependencies)")
             return
 
-        self._available = True
+        try:
+            logger.info(f"🔧 Initializing ChromaDB at: {CHROMA_PERSIST_DIR}")
+            self._chroma_client = chromadb.PersistentClient(
+                path=CHROMA_PERSIST_DIR,
+                settings=Settings(anonymized_telemetry=False),
+            )
+            self._collection = self._chroma_client.get_or_create_collection(
+                name=CHROMA_COLLECTION_NAME,
+                metadata={"hnsw:space": "cosine"},
+            )
 
-        logger.info(f"🔧 Initializing ChromaDB at: {CHROMA_PERSIST_DIR}")
-        self._chroma_client = chromadb.PersistentClient(
-            path=CHROMA_PERSIST_DIR,
-            settings=Settings(anonymized_telemetry=False),
-        )
-        self._collection = self._chroma_client.get_or_create_collection(
-            name=CHROMA_COLLECTION_NAME,
-            metadata={"hnsw:space": "cosine"},
-        )
-
-        logger.info(f"🧠 Loading embedding model: {EMBEDDING_MODEL}")
-        self._embed_model = SentenceTransformer(EMBEDDING_MODEL)
-        logger.info("✅ RAG service initialized")
+            logger.info(f"🧠 Loading embedding model: {EMBEDDING_MODEL}")
+            self._embed_model = SentenceTransformer(EMBEDDING_MODEL)
+            
+            self._available = True
+            # CPU-bound tasks (BS4, Embedding) run here to avoid blocking the event loop
+            self._executor = ThreadPoolExecutor(max_workers=3)
+            logger.info("✅ RAG service initialized")
+        except Exception as e:
+            logger.error(f"❌ RAG Initialization failed: {e}")
+            self._available = False
 
     # ── HTML text extraction ──────────────────────────────────────────────────
 
@@ -116,42 +128,47 @@ class RAGService:
 
     async def index_document(self, doc_id: str, html_content: str) -> int:
         """
-        Index a document into ChromaDB.
-
-        1. Deletes all existing chunks for doc_id.
-        2. Extracts plain text from HTML.
-        3. Chunks and embeds the text.
-        4. Upserts into ChromaDB.
-
-        Returns:
-            Number of chunks stored. Returns 0 if RAG is unavailable or content is empty.
+        Index a document into ChromaDB (Async/Non-blocking).
+        
+        Offloads heavy CPU tasks (HTML parsing, chunking, embedding) to a thread pool.
         """
         if not self._available:
             return 0
 
-        # Remove old index for this document
-        self._delete_document_chunks(doc_id)
+        loop = asyncio.get_running_loop()
 
-        plain_text = self._extract_text(html_content)
+        # 1. Cleanup old chunks (I/O bound but running in thread for safety)
+        await loop.run_in_executor(self._executor, self._delete_document_chunks, doc_id)
+
+        # 2. Extract text from HTML (CPU bound)
+        plain_text = await loop.run_in_executor(self._executor, self._extract_text, html_content)
+        
         if not plain_text.strip():
             logger.warning(f"⚠️  Document {doc_id} has no extractable text")
             return 0
 
-        chunks = self._chunk_text(plain_text, doc_id)
+        # 3. Create Chunks (CPU bound)
+        chunks = await loop.run_in_executor(self._executor, self._chunk_text, plain_text, doc_id)
         if not chunks:
             return 0
 
-        # Batch embed
-        texts      = [c.content for c in chunks]
-        embeddings = self._embed_model.encode(texts, show_progress_bar=False).tolist()
-
-        # Upsert into ChromaDB
-        self._collection.upsert(
-            ids=[c.chunk_id for c in chunks],
-            documents=texts,
-            embeddings=embeddings,
-            metadatas=[c.metadata for c in chunks],
+        # 4. Generate Embeddings (Heavy CPU bound)
+        texts = [c.content for c in chunks]
+        embeddings = await loop.run_in_executor(
+            self._executor, 
+            lambda: self._embed_model.encode(texts, show_progress_bar=False).tolist()
         )
+
+        # 5. Upsert to ChromaDB (I/O + CPU bound)
+        def _upsert():
+            self._collection.upsert(
+                ids=[c.chunk_id for c in chunks],
+                documents=texts,
+                embeddings=embeddings,
+                metadatas=[c.metadata for c in chunks],
+            )
+        
+        await loop.run_in_executor(self._executor, _upsert)
 
         logger.info(f"✅ Indexed {len(chunks)} chunks for document {doc_id}")
         return len(chunks)

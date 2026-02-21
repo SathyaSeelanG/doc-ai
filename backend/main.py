@@ -1,9 +1,15 @@
+# DocuMate AI Main Application - Reload Trigger
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
+from fastapi.responses import JSONResponse
 from contextlib import asynccontextmanager
 import logging
+import os
 import uvicorn
+from middleware.error_handler import GlobalErrorHandler
+from slowapi.errors import RateLimitExceeded
+from limiters import limiter
 
 # Import configuration
 from config import (
@@ -11,12 +17,14 @@ from config import (
     FRONTEND_URL,
     BACKEND_HOST,
     BACKEND_PORT,
-    UPLOAD_DIR
+    UPLOAD_DIR,
+    GROQ_API_KEY,
+    GEMINI_API_KEY,
 )
 import time
 
 # Import routes
-from routes import ai, documents, upload
+from routes import ai, documents, upload, planner
 
 # Configure logging
 logging.basicConfig(
@@ -41,8 +49,21 @@ async def lifespan(app: FastAPI):
     """
     # Startup
     logger.info("🚀 Starting DocuMate AI Backend...")
-    
-    # Validate environment variables
+
+    # ── Hard-fail on missing critical environment variables ──────────────────
+    REQUIRED_ENV_VARS = {"DATABASE_URL": os.getenv("DATABASE_URL"), "GROQ_API_KEY": GROQ_API_KEY}
+    missing_critical = [k for k, v in REQUIRED_ENV_VARS.items() if not v]
+    if missing_critical:
+        raise RuntimeError(
+            f"Required environment variable(s) not set: {', '.join(missing_critical)}. "
+            "See README.md for setup instructions."
+        )
+
+    # Warn about optional providers
+    if not GEMINI_API_KEY:
+        logger.warning("⚠️  GEMINI_API_KEY not set — Gemini models will be unavailable")
+
+    # Legacy validate_config for any other checks
     config_valid = validate_config()
     if not config_valid:
         logger.warning("⚠️  Configuration incomplete - some features may not work")
@@ -94,14 +115,60 @@ app = FastAPI(
     lifespan=lifespan
 )
 
+# Rate limiter state
+app.state.limiter = limiter
+
+async def _rate_limit_handler(request, exc: RateLimitExceeded):
+    return JSONResponse(
+        status_code=429,
+        content={
+            "success": False,
+            "message": "Too many requests. Please wait a moment before trying again.",
+        },
+    )
+
+app.add_exception_handler(RateLimitExceeded, _rate_limit_handler)
+
+# Add GlobalErrorHandler middleware
+app.add_middleware(GlobalErrorHandler)
+
 @app.middleware("http")
 async def add_process_time_header(request, call_next):
     start_time = time.time()
     response = await call_next(request)
     process_time = time.time() - start_time
     response.headers["X-Process-Time"] = str(process_time)
-    logger.info(f"⏱️  {request.method} {request.url.path} processed in {process_time:.4f}s")
+    logger.info(f"⚡️ {request.method} {request.url.path} done in {process_time:.4f}s")
     return response
+
+# Global Exception Handlers
+from fastapi.exceptions import RequestValidationError
+
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(request, exc):
+    return JSONResponse(
+        status_code=422,
+        content={
+            "success": False,
+            "message": "Invalid request data",
+            "error": "validation_error",
+            "detail": exc.errors(),
+        }
+    )
+
+@app.exception_handler(Exception)
+async def general_exception_handler(request, exc):
+    logger.error(f"Unhandled exception: {exc}", exc_info=True)
+    return JSONResponse(
+        status_code=500,
+        content={
+            "success": False,
+            "message": "Internal server error",
+            "error": type(exc).__name__,
+            "detail": str(exc),
+        }
+    )
+
 
 # Configure CORS
 app.add_middleware(
@@ -121,7 +188,9 @@ app.add_middleware(
 app.mount("/uploads", StaticFiles(directory=UPLOAD_DIR), name="uploads")
 
 # Include routers
+# Include routers
 app.include_router(ai.router)
+app.include_router(planner.router)
 app.include_router(documents.router)
 app.include_router(upload.router, prefix="/api", tags=["upload"])
 

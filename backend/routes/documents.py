@@ -2,8 +2,9 @@
 Document management routes - simplified with PostgreSQL database.
 """
 
-from fastapi import APIRouter, HTTPException, Depends
+from fastapi import APIRouter, HTTPException, Depends, BackgroundTasks, Request
 from sqlalchemy.orm import Session
+from sqlalchemy import func
 from typing import List, Optional
 import logging
 import uuid
@@ -48,35 +49,58 @@ async def create_document(
     Create a new document, optionally with AI-generated content.
     """
     try:
+        import re as _re
         doc_id = str(uuid.uuid4())
         title = "Untitled Document"
         content = ""
         elements = []
-        
+        # Track whether the caller supplied an explicit human-readable title
+        explicit_title = False
+
         if request:
             if request.title:
                 title = request.title
-                
+                explicit_title = True
+
             if request.prompt:
                 # Generate initial content using AI
                 logger.info(f"🤖 Generating content for prompt: {request.prompt}")
                 try:
                     ai_service = get_ai_service()
-                    generated_html = await ai_service.generate_initial_content(request.prompt)
-                    
+                    generated_html = await ai_service.generate_initial_content(request.prompt, model=request.model or 'groq')
+
                     # Store as main content
                     content = generated_html
                     # Also create a container element for frontend compatibility
                     elements = [{
                         "id": "main-content",
-                        "type": "container", 
+                        "type": "container",
                         "content": generated_html,
                         "metadata": {"generated": True},
                         "style": {}
                     }]
+
+                    # Derive a meaningful title from the first <h1> in the generated HTML
+                    # when the caller did not provide an explicit title or sent the raw prompt.
+                    # Using BeautifulSoup handles nested elements like <h1><span>Title</span></h1>.
+                    if not explicit_title or len(title) > 100:
+                        try:
+                            from bs4 import BeautifulSoup as _BS
+                            _soup = _BS(generated_html, 'html.parser')
+                            _h1 = _soup.find('h1')
+                            if _h1:
+                                _raw_h1 = _h1.get_text(strip=True)
+                                if _raw_h1:
+                                    title = _raw_h1
+                        except Exception:
+                            pass  # Fall back to prompt-derived title
+
                 except Exception as ai_error:
                     logger.error(f"❌ AI Generation failed, falling back to empty doc: {ai_error}")
-        
+
+        # Enforce DB column limit — VARCHAR(255)
+        title = title[:255]
+
         # Create document in database
         db_document = DBDocument(
             id=doc_id,
@@ -104,6 +128,27 @@ async def create_document(
         raise HTTPException(status_code=500, detail="Failed to create document")
 
 
+@router.get("/trash", response_model=List[dict])
+async def list_trashed_documents(db: Session = Depends(get_db)):
+    """List soft-deleted documents."""
+    try:
+        documents = db.query(DBDocument).filter(DBDocument.is_deleted == True).all()
+        return [
+            {
+                "id": doc.id,
+                "title": doc.title,
+                "created_at": doc.created_at,
+                "updated_at": doc.updated_at,
+                "deleted_at": doc.deleted_at,
+                "elements_count": len(doc.elements)
+            }
+            for doc in documents
+        ]
+    except Exception as e:
+        logger.error(f"❌ Failed to list trashed documents: {e}")
+        raise HTTPException(status_code=500, detail="Failed to list trashed documents")
+
+
 @router.get("/{doc_id}", response_model=Document)
 async def get_document(doc_id: str, db: Session = Depends(get_db)):
     """
@@ -115,11 +160,11 @@ async def get_document(doc_id: str, db: Session = Depends(get_db)):
     Returns:
         Document object
     """
-    db_document = db.query(DBDocument).filter(DBDocument.id == doc_id).first()
-    
+    db_document = db.query(DBDocument).filter(DBDocument.id == doc_id, DBDocument.is_deleted == False).first()
+
     if not db_document:
         raise HTTPException(status_code=404, detail="Document not found")
-    
+
     # Convert DB model to Pydantic model
     from models import DocumentElement
     
@@ -138,6 +183,7 @@ async def get_document(doc_id: str, db: Session = Depends(get_db)):
 async def update_document(
     doc_id: str,
     document: Document,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db)
 ):
     """
@@ -167,6 +213,12 @@ async def update_document(
         db_document.updated_at = datetime.utcnow()
         db.commit()
         
+        # Trigger background RAG indexing
+        # FastAPI BackgroundTasks natively supports async functions \u2014 it awaits them
+        # in the same event loop, so no wrapping needed.
+        rag_service = get_rag_service()
+        background_tasks.add_task(rag_service.index_document, doc_id, db_document.content)
+        
         logger.info(f"✅ Updated document: {doc_id}")
         
         return ApiResponse(
@@ -193,20 +245,21 @@ async def delete_document(doc_id: str, db: Session = Depends(get_db)):
         ApiResponse confirming deletion
     """
     try:
-        db_document = db.query(DBDocument).filter(DBDocument.id == doc_id).first()
-        
+        db_document = db.query(DBDocument).filter(DBDocument.id == doc_id, DBDocument.is_deleted == False).first()
+
         if not db_document:
             raise HTTPException(status_code=404, detail="Document not found")
-        
-        # Delete document (cascade will delete related AI interactions)
-        db.delete(db_document)
+
+        # Soft delete — preserves all versions, chat history, and AI interactions
+        db_document.is_deleted = True
+        db_document.deleted_at = datetime.utcnow()
         db.commit()
-        
-        logger.info(f"🗑️  Deleted document: {doc_id}")
-        
+
+        logger.info(f"🗑️  Soft-deleted document: {doc_id}")
+
         return ApiResponse(
             success=True,
-            message="Document deleted successfully",
+            message="Document moved to trash",
             data={"document_id": doc_id}
         )
         
@@ -225,8 +278,8 @@ async def list_documents(db: Session = Depends(get_db)):
         List of document metadata
     """
     try:
-        documents = db.query(DBDocument).all()
-        
+        documents = db.query(DBDocument).filter(DBDocument.is_deleted == False).all()
+
         return [
             {
                 "id": doc.id,
@@ -299,20 +352,27 @@ async def generate_image(
 async def create_version(doc_id: str, db: Session = Depends(get_db)):
     """Create a new version snapshot manually"""
     try:
-        doc = db.query(DBDocument).filter(DBDocument.id == doc_id).first()
+        doc = db.query(DBDocument).filter(DBDocument.id == doc_id, DBDocument.is_deleted == False).first()
         if not doc:
             raise HTTPException(status_code=404, detail="Document not found")
-            
+
+        # Compute next sequential version number for this document
+        max_ver = db.query(func.max(DocumentVersion.version_number)).filter(
+            DocumentVersion.doc_id == doc_id
+        ).scalar()
+        next_ver = (max_ver or 0) + 1
+
         version = DocumentVersion(
             doc_id=doc_id,
             title=doc.title,
             content=doc.content,
-            elements=doc.elements
+            elements=doc.elements,
+            version_number=next_ver,
         )
         db.add(version)
         db.commit()
-        
-        return ApiResponse(success=True, message="Version snapshot created")
+
+        return ApiResponse(success=True, message="Version snapshot created", data={"version_number": next_ver})
     except Exception as e:
         logger.error(f"❌ Failed to create version: {e}")
         raise HTTPException(status_code=500, detail="Failed to create version")
@@ -331,7 +391,8 @@ async def list_versions(doc_id: str, db: Session = Depends(get_db)):
                 id=v.id,
                 doc_id=v.doc_id,
                 title=v.title or "Untitled Version",
-                created_at=v.created_at
+                created_at=v.created_at,
+                version_number=v.version_number,
             ) for v in versions
         ]
     except Exception as e:
@@ -374,11 +435,15 @@ async def restore_version(doc_id: str, version_id: str, db: Session = Depends(ge
             raise HTTPException(status_code=404, detail="Document not found")
             
         # Create a backup of current state before restore
+        max_ver = db.query(func.max(DocumentVersion.version_number)).filter(
+            DocumentVersion.doc_id == doc_id
+        ).scalar()
         backup = DocumentVersion(
             doc_id=doc_id,
             title=doc.title + " (Auto-Backup)",
             content=doc.content,
-            elements=doc.elements
+            elements=doc.elements,
+            version_number=(max_ver or 0) + 1,
         )
         db.add(backup)
         
@@ -485,15 +550,26 @@ async def duplicate_document(doc_id: str, db: Session = Depends(get_db)):
         raise HTTPException(status_code=500, detail="Failed to duplicate")
 
 @router.get("/{doc_id}/share", response_model=ShareResponse)
-async def share_document(doc_id: str, db: Session = Depends(get_db)):
+async def share_document(doc_id: str, request: Request, db: Session = Depends(get_db)):
     """Generate shareable link and QR code"""
     try:
-        # In real app, generate a unique token
-        link = f"http://localhost:5173/share/{doc_id}"
-        
+        # Build share URL from the incoming request's origin so it works in any environment.
+        # The frontend runs on a different port, so we use the Referer header if present,
+        # falling back to FRONTEND_URL env var, then a sensible default.
+        import os
+        referer = request.headers.get("referer", "")
+        if referer:
+            from urllib.parse import urlparse
+            parsed = urlparse(referer)
+            base = f"{parsed.scheme}://{parsed.netloc}"
+        else:
+            base = os.environ.get("FRONTEND_URL", "http://localhost:5173")
+
+        link = f"{base}/share/{doc_id}"
+
         export_service = get_export_service()
         qr_code = export_service.generate_qr_code(link)
-        
+
         return ShareResponse(
             link=link,
             qr_code=qr_code,
@@ -560,3 +636,27 @@ async def get_rag_status(doc_id: str, db: Session = Depends(get_db)):
         last_indexed=index_row.last_indexed,
         message=index_row.error_message,
     )
+
+
+@router.post("/{doc_id}/undelete", response_model=ApiResponse)
+async def undelete_document(doc_id: str, db: Session = Depends(get_db)):
+    """Restore a soft-deleted document from the trash."""
+    try:
+        db_document = db.query(DBDocument).filter(
+            DBDocument.id == doc_id, DBDocument.is_deleted == True
+        ).first()
+
+        if not db_document:
+            raise HTTPException(status_code=404, detail="Document not found in trash")
+
+        db_document.is_deleted = False
+        db_document.deleted_at = None
+        db.commit()
+
+        logger.info(f"♻️  Restored document from trash: {doc_id}")
+
+        return ApiResponse(success=True, message="Document restored from trash", data={"document_id": doc_id})
+    except Exception as e:
+        logger.error(f"❌ Failed to restore document: {e}")
+        db.rollback()
+        raise HTTPException(status_code=500, detail="Failed to restore document")

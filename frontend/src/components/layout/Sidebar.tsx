@@ -26,7 +26,7 @@ export function Sidebar({
   footer,
   children
 }: SidebarProps) {
-  const [isOpen, setIsOpen] = useState(true);
+  const [isOpen, setIsOpen] = useState(false); // collapsed by default
   const [mobileOpen, setMobileOpen] = useState(false);
 
   const renderHeader = (compact: boolean) => {
@@ -111,23 +111,23 @@ export function Sidebar({
       <div
         className={cn(
           'hidden md:flex flex-col border-r sidebar-glass transition-all duration-300 relative z-50',
-          isOpen ? 'w-64' : 'w-[70px]',
+          isOpen ? 'w-52' : 'w-[52px]',
           className
         )}
       >
         <div className="flex h-full flex-col">
           {header && (
-            <div className="flex items-center justify-between p-4 border-b h-[65px]">
-              <div className={cn("transition-opacity duration-200", !isOpen && 'opacity-0 pointer-events-none absolute')}>
+            <div className="flex items-center justify-between px-3 py-2 border-b h-11">
+              <div className={cn("transition-opacity duration-200 overflow-hidden", !isOpen ? 'w-0 opacity-0 pointer-events-none' : 'w-auto opacity-100')}>
                 {renderHeader(!isOpen)}
               </div>
               <Button
                 variant="ghost"
                 size="icon"
-                className={cn("h-8 w-8 transition-all", !isOpen ? "mx-auto" : "ml-auto")}
+                className={cn("h-7 w-7 shrink-0 transition-all", !isOpen ? "mx-auto" : "ml-auto")}
                 onClick={() => setIsOpen(!isOpen)}
               >
-                {isOpen ? <ChevronLeft className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+                {isOpen ? <ChevronLeft className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
               </Button>
             </div>
           )}
@@ -139,14 +139,13 @@ export function Sidebar({
                   key={index}
                   variant="ghost"
                   className={cn(
-                    "w-full justify-start gap-3 h-10 px-3 transition-all",
-                    !isOpen ? "justify-center px-0" : "hover:translate-x-1 hover:bg-purple-50 hover:text-purple-600"
+                    "w-full h-9 gap-2.5 transition-all",
+                    isOpen ? "justify-start px-3 hover:bg-purple-50 hover:text-purple-600" : "justify-center px-0"
                   )}
-                  onClick={() => {
-                    if (item.onClick) item.onClick();
-                  }}
+                  onClick={() => { if (item.onClick) item.onClick(); }}
+                  title={!isOpen ? item.title : undefined}
                 >
-                  <span className={cn("transition-colors", !isOpen ? "scale-110" : "")}>{item.icon}</span>
+                  <span className="shrink-0">{item.icon}</span>
                   {isOpen && <span className="font-medium text-sm truncate">{item.title}</span>}
                 </Button>
               ))}
@@ -160,7 +159,7 @@ export function Sidebar({
           </ScrollArea>
 
           {footer && (
-            <div className="border-t p-4 mt-auto">
+            <div className="border-t px-2 py-2 mt-auto">
               {renderFooter(!isOpen)}
             </div>
           )}
@@ -170,15 +169,10 @@ export function Sidebar({
   );
 }
 
-// Default sidebar items for the homepage
+// Minimal sidebar items — only essentials
 export const defaultSidebarItems: SidebarItem[] = [
   {
-    title: 'New Document',
-    icon: <Plus className="h-4 w-4" />,
-    href: '/',
-  },
-  {
-    title: 'Dashboard',
+    title: 'Home',
     icon: <Home className="h-4 w-4" />,
     href: '/',
   },
@@ -188,23 +182,8 @@ export const defaultSidebarItems: SidebarItem[] = [
     href: '/',
   },
   {
-    title: 'Templates',
-    icon: <FolderOpen className="h-4 w-4" />,
-    href: '/',
-  },
-  {
-    title: 'Recent',
-    icon: <History className="h-4 w-4" />,
-    href: '/',
-  },
-  {
     title: 'AI Assistant',
     icon: <Sparkles className="h-4 w-4" />,
-    href: '/',
-  },
-  {
-    title: 'Search',
-    icon: <Search className="h-4 w-4" />,
     href: '/',
   },
 ];

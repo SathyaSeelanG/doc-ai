@@ -1,7 +1,9 @@
 import { create } from 'zustand';
 import type { JSONContent, Content } from '@tiptap/react';
+import { toast } from 'sonner';
 import { apiClient } from '@/lib/api';
-import type { EditInstruction, RAGStatus } from '@/lib/types';
+import type { EditInstruction, RAGStatus, DocumentListItem } from '@/lib/types';
+import { useEditorStore } from './editorStore';
 
 export interface AuditEntry {
   id: string;
@@ -77,11 +79,8 @@ interface DocumentState {
   pendingEdit: EditInstruction | null;
   clearPendingEdit: () => void;
 
-  // Chat
-  chatMessages: { id: string; role: 'user' | 'assistant'; content: string; timestamp: number }[];
-  addChatMessage: (msg: { id: string; role: 'user' | 'assistant'; content: string; timestamp: number }) => void;
-  clearChatMessages: () => void;
-  loadChatHistory: (docId: string) => Promise<void>;
+  // Error
+  setError: (error: string | null) => void;
 }
 
 const MAX_STACK_SIZE = 50;
@@ -245,32 +244,33 @@ export const useDocumentStore = create<DocumentState>((set, get) => ({
       const doc = await apiClient.getDocument(id);
 
       let content: Content = defaultContent;
-      // Try to parse content
-      if (doc.elements && doc.elements.length > 0) {
-        // Find main content or use first element
-        const mainElem = doc.elements.find((e) => e.id === 'main-content') || doc.elements[0];
-        try {
-          const parsed = JSON.parse(mainElem.content) as JSONContent;
+      let rawHtml: string | null = null;
 
-          // Legacy content migration: Wrap in Page if not present
+      if (doc.elements && doc.elements.length > 0) {
+        const mainElem = doc.elements.find((e) => e.id === 'main-content') || doc.elements[0];
+        const raw = mainElem.content;
+
+        try {
+          const parsed = JSON.parse(raw) as JSONContent;
+
+          // Legacy migration: wrap in Page node if not already present
           if (parsed.type === 'doc' && parsed.content && parsed.content.length > 0 && parsed.content[0].type !== 'page') {
             console.log('Migrating legacy content to Page format');
-            parsed.content = [{
-              type: 'page',
-              content: parsed.content
-            }];
+            parsed.content = [{ type: 'page', content: parsed.content }];
           }
           content = parsed;
-        } catch (e) {
-          console.log('Content is not JSON, treating as HTML/Text');
-          content = mainElem.content;
+        } catch {
+          // Not JSON ─ raw HTML produced by the AI content generator.
+          // We signal the mounted editor via a custom event so it can call
+          // setContent(html) and use TipTap's full HTML parser pipeline.
+          console.log('Content is raw HTML ─ signaling editor via editorStore.pendingRawHtml');
+          rawHtml = typeof raw === 'string' ? raw : '';
         }
       }
 
       // Load Page Settings from metadata
       const loadedSettings = doc.metadata?.pageSettings;
       let pageSettings = get().pageSettings;
-
       if (loadedSettings) {
         pageSettings = { ...pageSettings, ...loadedSettings };
       }
@@ -283,6 +283,45 @@ export const useDocumentStore = create<DocumentState>((set, get) => ({
         error: null,
         isSaving: false
       });
+
+      // Signal the editor to inject raw HTML via the store (no setTimeout race)
+      if (rawHtml !== null) {
+        useEditorStore.getState().setPendingRawHtml(rawHtml);
+      }
+
+      // Check for an unsaved draft (crash recovery)
+      try {
+        const draftKey = `documate_draft_${doc.id}`;
+        const draftRaw = localStorage.getItem(draftKey);
+        if (draftRaw) {
+          const draft = JSON.parse(draftRaw) as { json: Content; timestamp: number };
+          const ageMs = Date.now() - draft.timestamp;
+          // Only offer recovery for drafts less than 24 hours old
+          if (ageMs < 86_400_000) {
+            const minutesAgo = Math.round(ageMs / 60_000);
+            const timeLabel = minutesAgo < 1 ? 'just now' : `${minutesAgo} minute${minutesAgo === 1 ? '' : 's'} ago`;
+            toast('Unsaved draft found', {
+              description: `A local draft from ${timeLabel} was found. Restore it?`,
+              duration: 15_000,
+              action: {
+                label: 'Restore',
+                onClick: () => {
+                  useDocumentStore.getState().setDocumentJson(draft.json, false);
+                  localStorage.removeItem(draftKey);
+                },
+              },
+              cancel: {
+                label: 'Dismiss',
+                onClick: () => localStorage.removeItem(draftKey),
+              },
+            });
+          } else {
+            localStorage.removeItem(draftKey);
+          }
+        }
+      } catch {
+        // localStorage unavailable — skip silently
+      }
     } catch (error) {
       set({ error: (error as Error).message, isSaving: false });
     }
@@ -292,6 +331,16 @@ export const useDocumentStore = create<DocumentState>((set, get) => ({
     const { documentId, documentJson, title, pageSettings, isDirty, isSaving } = get();
     if (!documentId || isSaving) return;
     if (!isDirty && !force) return;
+
+    // Size guard — warn or block before sending an oversized document
+    const jsonSize = JSON.stringify(documentJson).length;
+    if (jsonSize > 10_000_000) {
+      toast.error('Document is too large to save (>10 MB). Please split it into smaller documents.');
+      return;
+    }
+    if (jsonSize > 5_000_000) {
+      toast.warning('Document is very large (>5 MB). Consider splitting it into multiple documents.');
+    }
 
     set({ isSaving: true, error: null });
     try {
@@ -315,6 +364,10 @@ export const useDocumentStore = create<DocumentState>((set, get) => ({
       });
 
       set({ isSaving: false, isDirty: false });
+      // Clear the local draft — backend save succeeded
+      try {
+        localStorage.removeItem(`documate_draft_${documentId}`);
+      } catch { /* ignore */ }
       await get().updateRAGStatus();
     } catch (error) {
       set({ error: (error as Error).message, isSaving: false });
@@ -339,35 +392,6 @@ export const useDocumentStore = create<DocumentState>((set, get) => ({
   updateRAGStatus: async () => {
     // RAG functionality has been removed in favor of direct DB access
     set({ ragStatus: { status: 'ready', chunks_count: 0 }, isIndexing: false });
-  },
-
-  // Chat History
-  chatMessages: [
-    {
-      id: 'welcome',
-      role: 'assistant',
-      content: "Hi! I'm your AI Layout Assistant. Describe how you want to change the document structure, style, or content.",
-      timestamp: Date.now()
-    }
-  ],
-  addChatMessage: (msg) => set(state => ({ chatMessages: [...state.chatMessages, msg] })),
-  clearChatMessages: () => set({ chatMessages: [] }),
-  loadChatHistory: async (docId: string) => {
-    try {
-      const messages = await apiClient.getChatHistory(docId);
-      if (messages && messages.length > 0) {
-        set({
-          chatMessages: messages.map(m => ({
-            id: m.id,
-            role: m.role,
-            content: m.content,
-            timestamp: new Date(m.timestamp).getTime()
-          }))
-        });
-      }
-    } catch (error) {
-      console.error('Failed to load chat history:', error);
-    }
   },
 
   setError: (error: string | null) => set({ error }),

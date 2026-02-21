@@ -7,6 +7,7 @@ Also contains the content-preservation helpers (factual extraction + validation)
 
 import re
 import json
+import asyncio
 import logging
 from typing import Dict, Any, List, Optional
 
@@ -195,7 +196,7 @@ class CommandProcessor:
 
         for attempt in range(max_retries):
             try:
-                raw = self._provider.complete(
+                raw = await self._provider.complete(
                     system=system,
                     user=prompt,
                     temperature=0.3,

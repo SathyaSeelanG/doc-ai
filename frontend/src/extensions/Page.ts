@@ -34,6 +34,15 @@ export const Page = Node.create({
                     }
                 },
             },
+            contentAlign: {
+                default: 'start',
+                parseHTML: element => element.getAttribute('data-content-align') || 'start',
+                renderHTML: attributes => {
+                    return {
+                        'data-content-align': attributes.contentAlign,
+                    }
+                },
+            },
         }
     },
 

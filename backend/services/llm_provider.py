@@ -8,7 +8,7 @@ Centralizes:
 """
 
 import re
-import time
+import asyncio
 import logging
 from typing import Optional
 
@@ -37,11 +37,29 @@ class LLMProvider:
     """
 
     def __init__(self):
-        self.groq_client = Groq(api_key=GROQ_API_KEY)
-        self.groq_model = GROQ_MODEL
-        self._gemini_available = _GEMINI_AVAILABLE
+        # ── Groq Initialization ───────────────────────────────────────────
+        try:
+            self.groq_client = Groq(api_key=GROQ_API_KEY)
+            self.groq_model = GROQ_MODEL
+        except Exception as e:
+            logger.error(f"❌ Failed to initialize Groq client: {e}")
+            self.groq_client = None
 
-    def complete(
+        # ── Gemini Initialization ─────────────────────────────────────────
+        self._gemini_available = _GEMINI_AVAILABLE
+        self._gemini_client = None
+        
+        if _GEMINI_AVAILABLE:
+            try:
+                # Some environments (especially Windows with certain proxy settings)
+                # cause Client.__init__ to fail with "unexpected keyword argument 'proxies'".
+                # We try to initialize it normally first.
+                self._gemini_client = google_genai.Client(api_key=GEMINI_API_KEY)
+            except Exception as e:
+                logger.error(f"❌ Failed to initialize Gemini client: {e}")
+                self._gemini_available = False
+
+    async def complete(
         self,
         *,
         system: str,
@@ -50,10 +68,10 @@ class LLMProvider:
         temperature: float = 0.3,
         max_tokens: int = 2048,
         json_mode: bool = False,
-        max_retries: int = 3,
+        max_retries: int = 2,          # reduced: 2 tries then Groq fallback
     ) -> str:
         """
-        Synchronous completion. Returns raw text string.
+        Async completion. Returns raw text string.
 
         Retry logic handles:
         - json_validate_failed: prompt amended and retried
@@ -65,21 +83,34 @@ class LLMProvider:
         for attempt in range(max_retries):
             try:
                 if use_gemini:
-                    return self._gemini_complete(
-                        system=system,
-                        user=last_user,
-                        model=model,
-                        temperature=temperature,
-                        max_tokens=max_tokens,
+                    return await asyncio.wait_for(
+                        asyncio.to_thread(
+                            self._gemini_complete,
+                            system=system,
+                            user=last_user,
+                            model=model,
+                            temperature=temperature,
+                            max_tokens=max_tokens,
+                            json_mode=json_mode,
+                        ),
+                        timeout=120.0,
                     )
                 else:
-                    return self._groq_complete(
-                        system=system,
-                        user=last_user,
-                        temperature=temperature,
-                        max_tokens=max_tokens,
-                        json_mode=json_mode,
+                    return await asyncio.wait_for(
+                        asyncio.to_thread(
+                            self._groq_complete,
+                            system=system,
+                            user=last_user,
+                            temperature=temperature,
+                            max_tokens=max_tokens,
+                            json_mode=json_mode,
+                        ),
+                        timeout=120.0,
                     )
+
+            except asyncio.TimeoutError:
+                logger.error(f"❌ LLM call timed out after 120s (attempt {attempt + 1}/{max_retries})")
+                raise RuntimeError("LLM call timed out after 120 seconds. Please try again.")
 
             except Exception as e:
                 err_str = str(e)
@@ -92,16 +123,34 @@ class LLMProvider:
                         continue
                     raise
 
-                # Rate limit / quota exhausted
+                # Rate limit / quota exhausted — async sleep so event loop stays responsive
                 if "RESOURCE_EXHAUSTED" in err_str or "429" in err_str or "quota" in err_str.lower():
                     delay_match = re.search(r'retry in (\d+)', err_str, re.IGNORECASE)
-                    wait = int(delay_match.group(1)) if delay_match else 5
+                    raw_wait = int(delay_match.group(1)) if delay_match else 5
+                    wait = min(raw_wait, 15)          # never wait more than 15s per attempt
                     logger.warning(f"⚠️ Rate limited, waiting {wait}s before retry {attempt + 1}/{max_retries}")
-                    time.sleep(wait)
+                    await asyncio.sleep(wait)
                     continue
 
                 raise
 
+        # ── All retries exhausted ──────────────────────────────────────────
+        # If Gemini was rate-limited throughout, transparently fall back to Groq
+        if use_gemini:
+            logger.warning(
+                f"⚠️ Gemini rate-limited after {max_retries} retries — falling back to ⚡ Groq"
+            )
+            return await asyncio.wait_for(
+                asyncio.to_thread(
+                    self._groq_complete,
+                    system=system,
+                    user=last_user,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    json_mode=json_mode,
+                ),
+                timeout=120.0,
+            )
         raise RuntimeError(f"LLM call failed after {max_retries} attempts")
 
     # ── Private helpers ────────────────────────────────────────────────────────
@@ -126,6 +175,9 @@ class LLMProvider:
         )
         if json_mode:
             kwargs["response_format"] = {"type": "json_object"}
+        
+        if self.groq_client is None:
+            raise RuntimeError("Groq client not initialized")
 
         response = self.groq_client.chat.completions.create(**kwargs)
         return response.choices[0].message.content
@@ -138,18 +190,28 @@ class LLMProvider:
         model: str,
         temperature: float,
         max_tokens: int,
+        json_mode: bool = False,
     ) -> str:
         gemini_model_name = GEMINI_MODEL_MAP[model]
-        gemini_client = google_genai.Client(api_key=GEMINI_API_KEY)
+        # Use the cached client instead of creating a new one per call
+        gemini_client = self._gemini_client
+        if gemini_client is None:
+            raise RuntimeError("Gemini client not initialized")
+
+        # Only request JSON mime type when the caller actually wants JSON output.
+        # For HTML document generation, requesting JSON breaks the response entirely.
+        config_kwargs: dict = dict(
+            system_instruction=system,
+            temperature=temperature,
+            max_output_tokens=max_tokens,
+        )
+        if json_mode:
+            config_kwargs["response_mime_type"] = "application/json"
+
         response = gemini_client.models.generate_content(
             model=gemini_model_name,
             contents=user,
-            config=genai_types.GenerateContentConfig(
-                system_instruction=system,
-                temperature=temperature,
-                max_output_tokens=max_tokens,
-                response_mime_type="application/json",
-            ),
+            config=genai_types.GenerateContentConfig(**config_kwargs),
         )
         return response.text
 

@@ -2,7 +2,8 @@
 AI command processing routes - simplified without RAG.
 """
 
-from fastapi import APIRouter, HTTPException, Depends, Request
+from fastapi import APIRouter, HTTPException, Depends
+from starlette.requests import Request
 from fastapi.responses import StreamingResponse as FastAPIStreamingResponse
 from sqlalchemy.orm import Session
 from typing import List
@@ -30,11 +31,13 @@ from models import (
     ResearchTaskResponse,
     RAGChatRequest,
     RAGChatResponse,
+    SmartEditRequest,
 )
 from database import get_db
 from db_models import AIInteraction, DBChatMessage
 from services.ai_service import get_ai_service
 from services.rag_service import get_rag_service
+from limiters import limiter
 
 logger = logging.getLogger(__name__)
 
@@ -85,7 +88,7 @@ async def process_command(
                 target_element_id=edit_instruction.target_element_id,
                 changes_applied=edit_instruction.changes,
                 success=True,
-                confidence=int(edit_instruction.confidence * 100)
+                confidence=edit_instruction.confidence
             )
             db.add(ai_interaction)
             db.commit()
@@ -184,37 +187,86 @@ async def edit_document(request: EditDocumentRequest, db: Session = Depends(get_
         raise HTTPException(status_code=500, detail=str(e))
 
 
+@router.post("/smart-edit")
+async def smart_edit(payload: SmartEditRequest, request: Request = None, db: Session = Depends(get_db)):
+    """
+    LLM-only universal document control endpoint.
+    Every message is classified by the LLM which returns one of:
+      html_update | page_operation | answer | clarify
+    """
+    logger.info(f"DEBUG: Entering smart_edit. Request type: {type(request)}")
+    try:
+        logger.info(
+            f"🧠 smart-edit: doc={payload.doc_id} model={payload.model} "
+            f"instruction={payload.instruction[:60]!r}"
+        )
+        ai_service = get_ai_service()
+        result = await ai_service.smart_edit_document(
+            html=payload.html,
+            instruction=payload.instruction,
+            model=payload.model,
+            chat_history=[t.dict() for t in payload.chat_history],
+            cursor_page=payload.cursor_page,
+            total_pages=payload.total_pages,
+            selection_text=payload.selection_text,
+        )
+
+        # Audit log
+        try:
+            db.add(AIInteraction(
+                doc_id=payload.doc_id,
+                user_command=payload.instruction[:500],
+                action_taken=result.get('action_type', 'smart_edit'),
+                changes_applied={
+                    'insert_mode': result.get('insert_mode'),
+                    'has_html': bool(result.get('html')),
+                    'has_page_op': bool(result.get('page_operation')),
+                },
+                success=True,
+                confidence=0.9,
+            ))
+            db.commit()
+        except Exception as log_err:
+            logger.warning(f"⚠️  Failed to log smart_edit interaction: {log_err}")
+
+        return result
+    except Exception as e:
+        logger.error(f"❌ smart-edit failed: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 @router.post("/generate-content", response_model=GenerateContentResponse)
 async def generate_content(
-    request: GenerateContentRequest,
+    payload: GenerateContentRequest,
+    request: Request = None,
     db: Session = Depends(get_db)
 ):
     """
     Generate document content based on structured parameters.
     """
     try:
-        logger.info(f"✨ Generating content: {request.action} for topic '{request.topic}'")
+        logger.info(f"✨ Generating content: {payload.action} for topic '{payload.topic}'")
         ai_service = get_ai_service()
         
         html = await ai_service.generate_content(
-            topic=request.topic,
-            action=request.action,
-            tone=request.tone,
-            count=request.count,
-            doc_type=request.doc_type,
-            context=request.context
+            topic=payload.topic,
+            action=payload.action,
+            tone=payload.tone,
+            count=payload.count,
+            doc_type=payload.doc_type,
+            context=payload.context
         )
         
         # Optionally log this as an AI interaction
-        if request.doc_id:
+        if payload.doc_id:
             try:
                 ai_interaction = AIInteraction(
-                    doc_id=request.doc_id,
-                    user_command=f"Generate {request.action}: {request.topic}",
+                    doc_id=payload.doc_id,
+                    user_command=f"Generate {payload.action}: {payload.topic}",
                     action_taken="generate_content",
-                    changes_applied={"action": request.action, "tone": request.tone},
+                    changes_applied={"action": payload.action, "tone": payload.tone},
                     success=True,
-                    confidence=95
+                    confidence=0.95
                 )
                 db.add(ai_interaction)
                 db.commit()
@@ -247,7 +299,7 @@ async def generate_image(request: ImageGenerationRequest, db: Session = Depends(
                     action_taken="generate_image",
                     changes_applied={"prompt": request.prompt},
                     success=True,
-                    confidence=90
+                    confidence=0.9
                 )
                 db.add(ai_interaction)
                 db.commit()
@@ -264,23 +316,23 @@ async def generate_image(request: ImageGenerationRequest, db: Session = Depends(
 
 
 @router.post("/analyze-document", response_model=DocumentAnalysisResponse)
-async def analyze_document(request: DocumentAnalysisRequest, db: Session = Depends(get_db)):
+async def analyze_document(payload: DocumentAnalysisRequest, request: Request = None, db: Session = Depends(get_db)):
     """
     Perform deep analysis on document content.
     """
     try:
-        logger.info(f"🔍 Analyzing document: {request.instruction[:50]}...")
+        logger.info(f"🔍 Analyzing document: {payload.instruction[:50]}...")
         ai_service = get_ai_service()
-        result = await ai_service.analyze_document(request.html, request.instruction)
+        result = await ai_service.analyze_document(payload.html, payload.instruction)
         
         # Log interaction
         try:
             ai_interaction = AIInteraction(
-                doc_id=request.doc_id,
-                user_command=f"Analyze: {request.instruction[:100]}",
+                doc_id=payload.doc_id,
+                user_command=f"Analyze: {payload.instruction[:100]}",
                 action_taken="analyze_document",
                 success=True,
-                confidence=98
+                confidence=0.98
             )
             db.add(ai_interaction)
             db.commit()
@@ -297,27 +349,27 @@ async def analyze_document(request: DocumentAnalysisRequest, db: Session = Depen
 
 
 @router.post("/research-task", response_model=ResearchTaskResponse)
-async def research_task(request: ResearchTaskRequest, db: Session = Depends(get_db)):
+async def research_task(payload: ResearchTaskRequest, request: Request = None, db: Session = Depends(get_db)):
     """
     Perform AI research, fact-checking, or citation tasks.
     """
     try:
-        logger.info(f"🧪 Researching: {request.instruction[:50]}...")
+        logger.info(f"🧪 Researching: {payload.instruction[:50]}...")
         ai_service = get_ai_service()
         result = await ai_service.research_task(
-            request.html, 
-            request.instruction, 
-            request.citation_style
+            payload.html, 
+            payload.instruction, 
+            payload.citation_style
         )
         
         # Log interaction
         try:
             ai_interaction = AIInteraction(
-                doc_id=request.doc_id,
-                user_command=f"Research: {request.instruction[:100]}",
+                doc_id=payload.doc_id,
+                user_command=f"Research: {payload.instruction[:100]}",
                 action_taken="research_task",
                 success=True,
-                confidence=95
+                confidence=0.95
             )
             db.add(ai_interaction)
             db.commit()

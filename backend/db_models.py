@@ -4,7 +4,7 @@ Database models for DocuMate AI.
 SQLAlchemy ORM models for storing documents and AI interactions.
 """
 
-from sqlalchemy import Column, String, Text, DateTime, JSON, Boolean, Integer, ForeignKey
+from sqlalchemy import Column, String, Text, DateTime, JSON, Boolean, Integer, Float, ForeignKey
 from sqlalchemy.orm import relationship
 from datetime import datetime
 from database import Base
@@ -14,7 +14,7 @@ import uuid
 class DBDocument(Base):
     """Document storage model"""
     __tablename__ = "documents"
-    
+
     id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     title = Column(String(255), nullable=False, default="Untitled Document")
     content = Column(Text, nullable=False, default="")
@@ -22,6 +22,8 @@ class DBDocument(Base):
     doc_metadata = Column(JSON, default=dict)  # Renamed from 'metadata' to avoid SQLAlchemy conflict
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+    is_deleted = Column(Boolean, default=False, nullable=False)
+    deleted_at = Column(DateTime, nullable=True)
     
     # Relationships
     ai_interactions = relationship("AIInteraction", back_populates="document", cascade="all, delete-orphan")
@@ -33,12 +35,13 @@ class DBDocument(Base):
 class DocumentVersion(Base):
     """Document version history"""
     __tablename__ = "document_versions"
-    
+
     id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     doc_id = Column(String(36), ForeignKey("documents.id", ondelete="CASCADE"), nullable=False)
     title = Column(String(255))
-    content = Column(Text) # Full HTML content
-    elements = Column(JSON) # JSON structure
+    content = Column(Text)  # Full HTML content
+    elements = Column(JSON)  # JSON structure
+    version_number = Column(Integer, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     
     # Relationships
@@ -60,7 +63,7 @@ class AIInteraction(Base):
     changes_applied = Column(JSON, default=dict)
     success = Column(Boolean, default=True, nullable=False)
     error_message = Column(Text)
-    confidence = Column(Integer, default=90)  # 0-100
+    confidence = Column(Float, default=0.9)  # 0.0-1.0
     timestamp = Column(DateTime, default=datetime.utcnow, nullable=False)
     
     # Relationships

@@ -1,30 +1,28 @@
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { DocumentEditor } from '@/components/DocumentEditor';
+import { DocumentEditor } from '@/components/editor/DocumentEditor';
+import { EditorErrorBoundary } from '@/components/editor/EditorErrorBoundary';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import { useDocumentStore } from '@/stores/documentStore';
+import { useEditorStore } from '@/stores/editorStore';
 import { useToast } from '@/hooks/use-toast';
 import {
-    FileText,
     Save,
     Loader2,
-    FileCheck,
-    ChevronLeft,
     Sparkles,
-    CheckCircle2,
-    Plus,
-    Home,
-    FolderOpen,
-    History,
-    Search,
     User,
     Settings,
-    LogOut
+    LogOut,
+    Undo2,
+    Redo2,
+    PanelTop,
+    Printer,
 } from 'lucide-react';
-import { Sidebar, defaultSidebarItems } from '@/components/Sidebar';
+import { Sidebar, defaultSidebarItems } from '@/components/layout/Sidebar';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+
+import { PlannerSidebar } from '@/components/planner/PlannerSidebar';
 
 export default function DocumentPage() {
     const { id } = useParams<{ id: string }>();
@@ -52,6 +50,7 @@ export default function DocumentPage() {
     } = useDocumentStore();
 
     const { toast } = useToast();
+    const { toggleSidebar, toggleToolbar } = useEditorStore();
 
     // Load document from URL ID
     useEffect(() => {
@@ -104,14 +103,10 @@ export default function DocumentPage() {
         }
     };
 
-    const triggerEvent = (eventName: string) => {
-        window.dispatchEvent(new CustomEvent(eventName));
-    };
-
     // Custom sidebar navigation for the editor
     const editorSidebarItems = defaultSidebarItems.map(item => {
         if (item.title === 'AI Assistant') {
-            return { ...item, onClick: () => triggerEvent('toggle-ai-sidebar'), href: undefined };
+            return { ...item, onClick: () => toggleSidebar(), href: undefined };
         }
         if (item.title === 'Dashboard') {
             return { ...item, onClick: () => navigate('/'), href: '/' };
@@ -182,76 +177,66 @@ export default function DocumentPage() {
             {/* Main Content Area */}
             <div className="flex-1 flex flex-col min-w-0 relative">
                 {/* Top Header */}
-                <header className="h-[65px] border-b bg-card/10 backdrop-blur-md px-6 flex items-center justify-between shrink-0">
-                    <div className="flex items-center gap-4 flex-1 min-w-0">
-                        <div className="flex items-center gap-1.5 text-muted-foreground mr-2">
-                            <span className="text-xs font-medium uppercase tracking-wider opacity-50">Docs</span>
-                            <span className="opacity-30">/</span>
-                        </div>
-                        <Input
+                <header className="h-11 border-b bg-card/10 backdrop-blur-md px-4 flex items-center gap-2 shrink-0">
+                    {/* Left: undo/redo + breadcrumb + title */}
+                    <Button variant="ghost" size="icon" onClick={handleUndo} disabled={undoStack.length === 0}
+                        className="h-7 w-7 shrink-0 hover:bg-muted" title="Undo">
+                        <Undo2 className="h-3.5 w-3.5" />
+                    </Button>
+                    <Button variant="ghost" size="icon" onClick={handleRedo} disabled={redoStack.length === 0}
+                        className="h-7 w-7 shrink-0 hover:bg-muted" title="Redo">
+                        <Redo2 className="h-3.5 w-3.5" />
+                    </Button>
+
+                    <span className="text-muted-foreground/30 text-xs shrink-0">|</span>
+
+                    <div className="flex items-center gap-1 flex-1 min-w-0 overflow-hidden">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground/40 shrink-0">Docs</span>
+                        <span className="text-muted-foreground/30 text-xs shrink-0">/</span>
+                        <input
                             value={title}
                             onChange={(e) => setTitle(e.target.value)}
-                            className="max-w-[400px] text-lg font-bold border-none focus-visible:ring-0 px-0 bg-transparent truncate"
+                            className="flex-1 min-w-0 text-sm font-semibold bg-transparent border-none outline-none truncate text-foreground placeholder:text-muted-foreground/50"
                             placeholder="Untitled Document"
                         />
-                        <div className="flex items-center gap-2">
-                            {isSaving ? (
-                                <div className="flex items-center gap-2 text-[10px] text-purple-600 bg-purple-50 px-3 py-1 rounded-full animate-pulse border border-purple-100 font-bold uppercase tracking-wider">
-                                    <Loader2 className="h-3 w-3 animate-spin" />
-                                    <span>Syncing...</span>
-                                </div>
-                            ) : (
-                                <div className="flex items-center gap-2 text-[10px] text-slate-400 bg-slate-50 px-3 py-1 rounded-full border border-slate-100 font-bold uppercase tracking-wider opacity-60">
-                                    <CheckCircle2 className="h-3 w-3 text-emerald-500" />
-                                    <span>Cloud Saved</span>
-                                </div>
-                            )}
-                        </div>
+                        {isSaving && <Loader2 className="h-3 w-3 animate-spin text-purple-500 shrink-0" />}
                     </div>
 
-                    <div className="flex items-center gap-3">
-                        {documentId && (
-                            <div className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-100 dark:bg-emerald-950/20 dark:border-emerald-900/30">
-                                <FileCheck className="h-4 w-4" />
-                                <span className="text-xs font-semibold">Saved</span>
-                            </div>
-                        )}
-                        <Button
-                            variant="default"
-                            size="sm"
+                    {/* Right: toolbar toggle + AI + save */}
+                    <div className="flex items-center gap-1 shrink-0">
+                        <Button variant="ghost" size="icon"
+                            onClick={() => toggleToolbar()}
+                            className="h-7 w-7 hover:bg-muted/60" title="Toggle toolbar">
+                            <PanelTop className="h-3.5 w-3.5" />
+                        </Button>
+                        <Button variant="ghost" size="icon"
+                            onClick={() => toggleSidebar()}
+                            className="h-7 w-7 hover:bg-indigo-50 hover:text-indigo-600" title="AI Co-Pilot">
+                            <Sparkles className="h-3.5 w-3.5" />
+                        </Button>
+                        <Button variant="ghost" size="icon"
+                            onClick={() => window.print()}
+                            className="h-7 w-7 hover:bg-slate-50 hover:text-slate-600" title="Print">
+                            <Printer className="h-3.5 w-3.5" />
+                        </Button>
+                        <Button variant="ghost" size="icon"
                             onClick={handleSave}
                             disabled={isSaving || !documentId}
-                            className="bg-purple-600 hover:bg-purple-700 shadow-lg shadow-purple-500/25 px-4"
-                        >
-                            {isSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4 mr-2" />}
-                            {isSaving ? 'Saving' : 'Save Changes'}
+                            className="h-7 w-7 hover:bg-purple-50 hover:text-purple-600 disabled:opacity-40" title="Save">
+                            {isSaving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
                         </Button>
                     </div>
                 </header>
 
                 {/* Editor Surface */}
-                <main className="flex-1 overflow-hidden bg-slate-50/50 dark:bg-slate-950/50">
-                    <DocumentEditor />
+                <main className="flex-1 overflow-hidden bg-slate-50/50 dark:bg-slate-950/50 flex">
+                    <EditorErrorBoundary label="Editor">
+                        <DocumentEditor />
+                    </EditorErrorBoundary>
+                    <PlannerSidebar />
                 </main>
 
-                {/* Status bar */}
-                <footer className="h-8 border-t bg-card px-4 flex items-center justify-between text-[10px] text-muted-foreground shrink-0 uppercase tracking-widest font-bold">
-                    <div className="flex items-center gap-4">
-                        <span>DocuMate AI Engine v1.0</span>
-                        <span className="opacity-20">|</span>
-                        <span className="flex items-center gap-1 text-purple-500">
-                            <Sparkles className="h-3 w-3" />
-                            RAG Active
-                        </span>
-                    </div>
-                    <div className="flex items-center gap-4">
-                        <span>Words: {wordCount.toLocaleString()}</span>
-                        <span className="opacity-20">|</span>
-                        <span>Characters: {characterCount.toLocaleString()}</span>
-                        <span className="opacity-20">|</span>
-                        <span>Auto-save enabled</span>
-                    </div>
-                </footer>
+
             </div>
         </div>
     );

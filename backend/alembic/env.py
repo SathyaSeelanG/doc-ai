@@ -22,6 +22,11 @@ import db_models  # noqa: F401 – registers all models with SQLAlchemy
 from db_models import Base
 target_metadata = Base.metadata
 
+# Override sqlalchemy.url from DATABASE_URL env var if present (e.g. in Docker)
+_db_url = os.environ.get("DATABASE_URL")
+if _db_url:
+    config.set_main_option("sqlalchemy.url", _db_url)
+
 # other values from the config, defined by the needs of env.py,
 # can be acquired:
 # my_important_option = config.get_main_option("my_important_option")
