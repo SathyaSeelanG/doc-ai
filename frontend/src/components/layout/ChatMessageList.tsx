@@ -1,7 +1,7 @@
 import React from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { Bot, User, Copy, Undo2, ChevronUp, StopCircle } from 'lucide-react';
+import { Bot, User, Copy, Undo2, ChevronUp, StopCircle, ArrowRight, Sparkles, ShieldCheck } from 'lucide-react';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
@@ -25,6 +25,7 @@ interface ChatMessageListProps {
     documentId: string | null;
     onLoadOlder: () => void;
     scrollRef: React.RefObject<HTMLDivElement>;
+    onSuggestionClick?: (prompt: string) => void;
 }
 
 export function ChatMessageList({
@@ -38,6 +39,7 @@ export function ChatMessageList({
     documentId,
     onLoadOlder,
     scrollRef,
+    onSuggestionClick,
 }: ChatMessageListProps) {
     return (
         <ScrollArea className="flex-1">
@@ -75,41 +77,94 @@ export function ChatMessageList({
                         )}
                     >
                         <div className={cn(
-                            "h-7 w-7 rounded-lg flex items-center justify-center shrink-0 shadow-md ring-1 ring-white",
+                            "h-8 w-8 rounded-xl flex items-center justify-center shrink-0 shadow-lg ring-2 ring-white transition-transform group-hover:scale-105",
                             msg.role === 'user'
-                                ? "bg-gradient-to-br from-indigo-600 to-violet-700 text-white shadow-indigo-500/20"
-                                : "bg-white border border-slate-100 text-indigo-600 shadow-slate-200/50"
+                                ? "bg-gradient-to-br from-indigo-500 via-indigo-600 to-indigo-700 text-white shadow-indigo-500/30"
+                                : "bg-white border border-slate-100 text-indigo-600 shadow-slate-200/40"
                         )}>
-                            {msg.role === 'user' ? <User className="h-3.5 w-3.5" /> : <Bot className="h-3.5 w-3.5" />}
+                            {msg.role === 'user' ? <User className="h-4 w-4" /> : <Bot className="h-4 w-4" />}
                         </div>
 
                         <div className={cn("space-y-1 flex-1 min-w-0", msg.role === 'user' ? "text-right" : "text-left")}>
                             <div className={cn(
-                                "p-3 rounded-2xl text-[12px] leading-relaxed shadow-lg ring-1 transition-all",
+                                "p-4 rounded-3xl text-[13px] leading-relaxed shadow-xl border backdrop-blur-md transition-all",
                                 msg.role === 'user'
-                                    ? "bg-indigo-600 text-white rounded-tr-none ring-indigo-500/50 shadow-indigo-500/10 font-medium"
-                                    : "bg-white/80 border border-white/60 backdrop-blur-md ring-slate-100 rounded-tl-none text-slate-700"
+                                    ? "bg-gradient-to-br from-indigo-500 to-indigo-700 text-white rounded-tr-none border-indigo-400 shadow-indigo-500/10 font-medium"
+                                    : "bg-white/90 border-white/80 rounded-tl-none text-slate-700 shadow-slate-200/10"
                             )}>
                                 {msg.role === 'assistant' ? (
                                     <div className="text-slate-700 ai-prose-response">
-                                        <ReactMarkdown
-                                            remarkPlugins={[remarkGfm]}
-                                            components={{
-                                                table: ({ node, ...props }) => <table {...props} />,
-                                                thead: ({ node, ...props }) => <thead {...props} />,
-                                                tbody: ({ node, ...props }) => <tbody {...props} />,
-                                                tr: ({ node, ...props }) => <tr {...props} />,
-                                                th: ({ node, ...props }) => <th {...props} />,
-                                                td: ({ node, ...props }) => <td {...props} />,
-                                            }}
-                                        >
-                                            {msg.content}
-                                        </ReactMarkdown>
+                                        {msg.content.includes('🛡️ **AI Sentinel Audit:**') ? (
+                                            <div className="space-y-3">
+                                                <div className={cn(
+                                                    "flex items-center gap-3 p-3 rounded-2xl border animate-in zoom-in-95 duration-500 shadow-sm",
+                                                    msg.content.includes('PASS')
+                                                        ? "bg-emerald-50/50 border-emerald-100 text-emerald-800"
+                                                        : "bg-rose-50/50 border-rose-100 text-rose-800"
+                                                )}>
+                                                    <div className={cn(
+                                                        "h-8 w-8 rounded-full flex items-center justify-center shrink-0 shadow-sm",
+                                                        msg.content.includes('PASS') ? "bg-emerald-500 text-white" : "bg-rose-500 text-white"
+                                                    )}>
+                                                        <ShieldCheck className="h-4 w-4" />
+                                                    </div>
+                                                    <div className="flex-1">
+                                                        <div className="text-[10px] font-black uppercase tracking-widest flex items-center justify-between">
+                                                            <span>Quality Audit</span>
+                                                            <span className={cn(
+                                                                "px-2 py-0.5 rounded-full text-[9px]",
+                                                                msg.content.includes('PASS') ? "bg-emerald-500/10" : "bg-rose-500/10"
+                                                            )}>
+                                                                {msg.content.match(/Score: (\d+)%/)?.[1]}% Efficiency
+                                                            </span>
+                                                        </div>
+                                                        <div className="text-xs font-bold mt-0.5">
+                                                            {msg.content.includes('PASS') ? 'VALIDATED' : 'IMPROVEMENT REQUIRED'}
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                                <div className="text-[12px] px-1 text-slate-600 leading-relaxed font-medium italic">
+                                                    {msg.content.split('\n\n')[1]}
+                                                </div>
+                                            </div>
+                                        ) : (
+                                            <ReactMarkdown
+                                                remarkPlugins={[remarkGfm]}
+                                                components={{
+                                                    table: ({ node, ...props }) => <table {...props} />,
+                                                    thead: ({ node, ...props }) => <thead {...props} />,
+                                                    tbody: ({ node, ...props }) => <tbody {...props} />,
+                                                    tr: ({ node, ...props }) => <tr {...props} />,
+                                                    th: ({ node, ...props }) => <th {...props} />,
+                                                    td: ({ node, ...props }) => <td {...props} />,
+                                                }}
+                                            >
+                                                {msg.content}
+                                            </ReactMarkdown>
+                                        )}
                                     </div>
                                 ) : (
                                     <span className="font-medium">{msg.content}</span>
                                 )}
                             </div>
+
+                            {/* AI Suggestions for the LAST message only */}
+                            {msg.role === 'assistant' && msg.id === messages[messages.length - 1]?.id && !isLoading && (
+                                <div className="flex flex-wrap gap-2 mt-3 animate-in fade-in slide-in-from-top-2 duration-700">
+                                    {getSuggestionsForMessage(msg.content, msg.actionType).map((suggestion, idx) => (
+                                        <button
+                                            key={idx}
+                                            onClick={() => onSuggestionClick?.(suggestion)}
+                                            className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-gradient-to-r from-indigo-50 to-white border border-indigo-100/50 shadow-sm hover:border-indigo-300 hover:from-indigo-100 hover:to-indigo-50 text-[10px] font-bold text-indigo-700 transition-all hover:scale-105 active:scale-95 group/sug hover:shadow-md"
+                                        >
+                                            <Sparkles className="h-3 w-3 text-indigo-400 group-hover/sug:text-indigo-600 transition-colors" />
+                                            {suggestion}
+                                            <ArrowRight className="h-3 w-3 opacity-0 -ml-2 group-hover/sug:opacity-100 group-hover/sug:ml-0 transition-all" />
+                                        </button>
+                                    ))}
+                                </div>
+                            )}
+
                             <div className={cn(
                                 "flex items-center gap-1.5 px-1 text-[8px] font-black uppercase tracking-widest opacity-60",
                                 msg.role === 'user' ? "flex-row-reverse" : "flex-row"
@@ -185,4 +240,24 @@ export function ChatMessageList({
             </div>
         </ScrollArea>
     );
+}
+
+// ── Static Suggestion Engine ─────────────────────────────────────
+function getSuggestionsForMessage(content: string, actionType?: string): string[] {
+    const lower = content.toLowerCase();
+    const suggestions: string[] = [];
+
+    if (actionType === 'html_update' || lower.includes('added') || lower.includes('inserted') || lower.includes('updated')) {
+        suggestions.push("Expand this section", "Add more details", "Generate an image for this");
+        if (!lower.includes('conclusion')) suggestions.push("Add a conclusion at the end");
+    } else if (lower.includes('explain') || lower.includes('definition')) {
+        suggestions.push("Give examples", "Make it simpler", "Summarize this");
+    } else if (lower.includes('table')) {
+        suggestions.push("Add another column", "Convert to a list", "Analyze the data");
+    } else {
+        // Default suggestions
+        suggestions.push("Make it more professional", "Check for grammar", "Summarize this document");
+    }
+
+    return suggestions.slice(0, 3); // Top 3
 }

@@ -29,6 +29,7 @@ import {
     PlannerResponse,
     ChatTurn,
     SmartEditResponse,
+    ReviewResponse,
 } from './types';
 
 class ApiClient {
@@ -261,6 +262,14 @@ class ApiClient {
         const response = await this.client.post<ResearchTaskResponse>(
             API_ENDPOINTS.AI_RESEARCH_TASK,
             data
+        );
+        return response.data;
+    }
+
+    async reviewEdit(originalHtml: string, editedHtml: string, instruction: string): Promise<ReviewResponse> {
+        const response = await this.client.post<ReviewResponse>(
+            '/api/ai/review',
+            { original_html: originalHtml, edited_html: editedHtml, instruction }
         );
         return response.data;
     }

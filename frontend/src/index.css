@@ -226,10 +226,10 @@
     line-height: 1.7;
   }
 
-  .tiptap li > ul,
-  .tiptap li > ol,
-  .content li > ul,
-  .content li > ol {
+  .tiptap li>ul,
+  .tiptap li>ol,
+  .content li>ul,
+  .content li>ol {
     @apply mt-1 mb-0;
   }
 
@@ -425,6 +425,25 @@
 /* Page Break */
 /* Page Break - Visual Gap */
 
+
+/* AI Review Styles */
+.ai-review-highlight {
+  background-color: rgba(99, 102, 241, 0.12);
+  border-bottom: 2px solid rgba(99, 102, 241, 0.4);
+  border-radius: 2px;
+  padding: 1px 0;
+  transition: all 0.2s ease;
+}
+
+.ai-review-highlight:hover {
+  background-color: rgba(99, 102, 241, 0.2);
+  border-bottom-color: rgba(99, 102, 241, 0.8);
+}
+
+.ai-review-accepted {
+  background-color: rgba(16, 185, 129, 0.1);
+  transition: background-color 0.5s ease;
+}
 
 /* Custom premium styles */
 .sidebar-glass {

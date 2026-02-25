@@ -273,3 +273,33 @@ See `tasks/` folder for development roadmap.
 ---
 
 **Built with ❤️ using Groq, Gemini AI, PostgreSQL, TipTap, and shadcn/ui**
+✅ 1️⃣ Remove HTTPS remote
+
+Inside your project folder:
+
+git remote remove origin
+✅ 2️⃣ Add SSH remote
+
+Since your SSH key is added to SathyaSeelanG, use normal SSH URL:
+
+git remote add origin git@github.com:SathyaSeelanG/doc-ai.git
+
+⚠️ Important:
+No https
+No browser login
+Just SSH format exactly like above
+
+✅ 3️⃣ Test SSH connection
+
+Run:
+
+ssh -T git@github.com
+
+If correct, you should see:
+
+Hi SathyaSeelanG! You've successfully authenticated...
+
+If it says sathya-aim, then your SSH key is pointing to wrong account and we fix that.
+
+✅ 4️⃣ Push
+git push -u origin main

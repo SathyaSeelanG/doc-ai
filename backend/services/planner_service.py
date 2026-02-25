@@ -3,6 +3,7 @@ import json
 import logging
 from typing import List, Dict, Any, Optional
 from services.llm_provider import get_llm_provider
+from system_prompts.planner import PLANNER_SYSTEM_PROMPT
 
 logger = logging.getLogger(__name__)
 
@@ -14,22 +15,9 @@ class PlannerService:
         """
         Decompose a high-level user instruction into a structured execution plan.
         """
-        system_prompt = (
-            "You are an expert AI Project Manager. Your goal is to break down a complex user request "
-            "into a logical sequence of atomic steps. \n"
-            "Output ONLY valid JSON with this structure:\n"
-            "{\n"
-            "  \"goal\": \"Summary of the user's request\",\n"
-            "  \"steps\": [\n"
-            "    { \"id\": 1, \"action\": \"research|draft|review|edit\", \"description\": \"...\", \"params\": {...} }\n"
-            "  ]\n"
-            "}\n"
-            "If the request is simple (single step), output a single step plan."
-        )
-
         try:
             response = await self._provider.complete(
-                system=system_prompt,
+                system=PLANNER_SYSTEM_PROMPT,
                 user=f"User Request: {instruction}",
                 model=model,
                 json_mode=True

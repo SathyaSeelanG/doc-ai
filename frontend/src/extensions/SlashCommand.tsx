@@ -132,6 +132,39 @@ const getSuggestionItems = ({ query }: { query: string }): SlashCommandItem[] =>
             },
         },
         {
+            title: '/table',
+            description: 'AI-generated table',
+            icon: <Table size={14} className="text-indigo-500" />,
+            command: ({ editor, range }) => {
+                editor.chain().focus().deleteRange(range).run();
+                const { setSidebarOpen, setPendingSidebarInstruction } = useEditorStore.getState();
+                setSidebarOpen(true);
+                setPendingSidebarInstruction('/table ');
+            },
+        },
+        {
+            title: '/chart',
+            description: 'AI Bar/Pie/Line Chart',
+            icon: <BarChart size={14} className="text-amber-500" />,
+            command: ({ editor, range }) => {
+                editor.chain().focus().deleteRange(range).run();
+                const { setSidebarOpen, setPendingSidebarInstruction } = useEditorStore.getState();
+                setSidebarOpen(true);
+                setPendingSidebarInstruction('/chart ');
+            },
+        },
+        {
+            title: '/diagram',
+            description: 'AI Flowchart/UML/DFD',
+            icon: <Workflow size={14} className="text-blue-500" />,
+            command: ({ editor, range }) => {
+                editor.chain().focus().deleteRange(range).run();
+                const { setSidebarOpen, setPendingSidebarInstruction } = useEditorStore.getState();
+                setSidebarOpen(true);
+                setPendingSidebarInstruction('/diagram ');
+            },
+        },
+        {
             title: 'Page Break',
             description: 'Insert page break.',
             icon: <Scissors size={18} />,

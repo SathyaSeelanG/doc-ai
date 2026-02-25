@@ -350,3 +350,10 @@ export interface PlannerResponse {
   goal: string;
   steps: PlanStep[];
 }
+
+export interface ReviewResponse {
+  status: 'pass' | 'fail';
+  score: number;
+  feedback: string;
+  improvement_suggestions?: string;
+}

@@ -32,7 +32,10 @@ from models import (
     RAGChatRequest,
     RAGChatResponse,
     SmartEditRequest,
+    ReviewRequest,
+    ReviewResponse,
 )
+from services.reviewer_service import get_reviewer_service
 from database import get_db
 from db_models import AIInteraction, DBChatMessage
 from services.ai_service import get_ai_service
@@ -232,6 +235,24 @@ async def smart_edit(payload: SmartEditRequest, request: Request = None, db: Ses
         return result
     except Exception as e:
         logger.error(f"❌ smart-edit failed: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/review", response_model=ReviewResponse)
+async def review_edit(payload: ReviewRequest):
+    """
+    Evaluate an AI edit for quality and instruction fulfillment.
+    """
+    try:
+        reviewer = get_reviewer_service()
+        result = await reviewer.review_edit(
+            original_html=payload.original_html,
+            edited_html=payload.edited_html,
+            instruction=payload.instruction
+        )
+        return result
+    except Exception as e:
+        logger.error(f"❌ Review failed: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 

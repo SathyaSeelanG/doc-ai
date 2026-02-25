@@ -70,6 +70,58 @@ class AIService:
 
         return '<hr class="page-break">'.join(pages) if pages else html
 
+    @staticmethod
+    def find_section_page_index(pages: list, section_name: str) -> int | None:
+        """
+        Scan a list of page HTML strings and return the 0-based index of the page
+        that contains a heading matching `section_name` (case-insensitive).
+        Returns None if not found.
+        """
+        import re as _re
+        pattern = _re.compile(
+            r'<h[1-6][^>]*>\s*(?:<[^>]+>)*\s*' + _re.escape(section_name) + r'\s*(?:</[^>]+>)*\s*</h[1-6]>',
+            _re.IGNORECASE,
+        )
+        for idx, page_html in enumerate(pages):
+            if pattern.search(page_html):
+                return idx
+        # Fallback: plain text match (strip all tags)
+        clean_name = section_name.lower().strip()
+        for idx, page_html in enumerate(pages):
+            text = _re.sub(r'<[^>]+>', ' ', page_html).lower()
+            if clean_name in text:
+                return idx
+        return None
+
+    @staticmethod
+    def extract_after_section(instruction: str) -> str | None:
+        """
+        Parse instructions like 'after introduction', 'after the introduction page',
+        'After introduction page add abstract', etc. and return the section name.
+        """
+        import re as _re
+        # Form 1: "after [the] <section> [page/section]" anywhere in sentence
+        m = _re.search(
+            r'\bafter\s+(?:the\s+)?([a-zA-Z][a-zA-Z\s]{1,40}?)(?:\s+(?:page|section|chapter))\b',
+            instruction,
+            _re.IGNORECASE,
+        )
+        if m:
+            return m.group(1).strip()
+        # Form 2: "after [the] <section>" at end or followed by verb
+        m2 = _re.search(
+            r'\bafter\s+(?:the\s+)?([a-zA-Z][a-zA-Z\s]{1,40}?)(?:\s*(?:,|$|\badd\b|\binsert\b|\bplace\b|\bput\b))',
+            instruction,
+            _re.IGNORECASE,
+        )
+        if m2:
+            candidate = m2.group(1).strip()
+            # Filter out common false positives
+            stop_words = {'all', 'that', 'this', 'each', 'every', 'a', 'an', 'the'}
+            if candidate.lower() not in stop_words and len(candidate) > 2:
+                return candidate
+        return None
+
     def __init__(self):
         self._command_processor = CommandProcessor()
         self._content_generator = ContentGenerator()
@@ -270,8 +322,24 @@ class AIService:
                     is_insert_at_page = True
                     is_prepend = is_append = False
                 else:
-                    is_insert_at_page = False
-                    target_page_num = None
+                    # Check for "after [section name]" pattern
+                    after_section = AIService.extract_after_section(instruction)
+                    if after_section:
+                        orig_pages_for_scan = split_html_into_pages(
+                            AIService.normalize_page_html(html)
+                        )
+                        found_section_idx = AIService.find_section_page_index(orig_pages_for_scan, after_section)
+                        if found_section_idx is not None:
+                            target_page_num = found_section_idx + 2  # 1-based, insert AFTER section page
+                            is_insert_at_page = True
+                            is_prepend = is_append = False
+                            logger.info(f"📍 edit_document: '{after_section}' found at page {found_section_idx + 1}, inserting at page {target_page_num}")
+                        else:
+                            is_insert_at_page = False
+                            target_page_num = None
+                    else:
+                        is_insert_at_page = False
+                        target_page_num = None
 
                     # 2. Prepend detection
                     prepend_keywords = [
@@ -602,32 +670,84 @@ OUTPUT FORMAT:
                     )
 
                 # ── HANDLE PAGE INSERTION LOGIC ────────────────────────────────────
-                # Case 1: Pre-detected page number insertion (from our own intent detection)
-                if is_insert_at_page and target_page_num is not None:
-                    # normalize_page_html handles nested <div>s correctly (depth-tracking)
-                    hr_html = AIService.normalize_page_html(html)
-                    existing_pages = split_html_into_pages(hr_html)
-                    clamped_idx = min(max(target_page_num - 1, 0), len(existing_pages))
-                    normalized = list(existing_pages)
-                    normalized.insert(clamped_idx, result["html"])
-                    result["html"] = '<hr class="page-break">'.join(normalized)
-                    result["insert_mode"] = "replace"
-                    result["message"] = f"Inserted new page at position {target_page_num}."
-                    logger.info(f"📄 Page inserted at index {clamped_idx} (1-based: {target_page_num}), total now {len(normalized)}")
+                # KEY DESIGN PRINCIPLE: The backend NEVER merges pages itself.
+                # It always returns insert_mode="insert_at_page" with ONLY the new page
+                # content. The frontend merges using editor.getHTML() as authoritative source,
+                # which guarantees no existing pages are lost or corrupted.
 
-                # Case 2: AI itself chose insert_at_page (for general replace prompts)
+                def _extract_new_pages_from_llm(llm_html: str) -> list[str]:
+                    """
+                    Extract genuinely new page(s) from the LLM's output.
+                    Handles three cases:
+                      1. LLM returned ONLY new content (short HTML from insert_at_page prompt)
+                      2. LLM returned full-doc HTML - extract pages not in original
+                      3. LLM returned mixed format (page divs + HR separators)
+                    Always returns a clean list of new page content strings.
+                    """
+                    # Step 1: Normalize the LLM HTML - extracts page div inner content
+                    # OR returns unchanged if no page divs found
+                    normalized_llm = AIService.normalize_page_html(llm_html)
+
+                    # Step 2: Split into pages (both formats handled)
+                    hr_pat = re.compile(r'<hr[^>]*class=["\']page-break["\'][^>]*/?>', re.IGNORECASE)
+                    all_llm_pages = [p.strip() for p in hr_pat.split(normalized_llm) if p.strip()]
+
+                    if not all_llm_pages:
+                        return [llm_html.strip()]
+
+                    # Step 3: Fingerprint original pages
+                    hr_orig = AIService.normalize_page_html(html)
+                    orig_parts = [p.strip() for p in hr_pat.split(hr_orig) if p.strip()]
+
+                    def _fp(p: str) -> str:
+                        return re.sub(r'\s+', ' ', re.sub(r'<[^>]+>', ' ', p)).strip().lower()[:400]
+
+                    orig_fps = {_fp(p) for p in orig_parts}
+
+                    # Step 4: Keep only pages not seen in original
+                    new_pages = [p for p in all_llm_pages if _fp(p) not in orig_fps]
+
+                    # Step 5: If all pages are "new" and count matches original, the LLM did
+                    # a full-doc replace without adding truly new pages — avoid replacing everything
+                    if len(new_pages) == len(all_llm_pages) and len(all_llm_pages) >= len(orig_parts):
+                        # Take only the pages around target_page_index that look like inserts
+                        # (i.e. shorter list than the full document)
+                        pass  # new_pages is already the full LLM list; we'll use it
+
+                    return new_pages if new_pages else [llm_html.strip()]
+
+                # Case 1: Backend detected "after [section]" or "on page N"
+                if is_insert_at_page and target_page_num is not None:
+                    new_content_pages = _extract_new_pages_from_llm(result["html"])
+                    target_idx_for_insert = target_page_num - 1  # 0-based
+                    result["html"] = '<hr class="page-break">'.join(new_content_pages)
+                    result["insert_mode"] = "insert_at_page"
+                    result["target_page_index"] = target_idx_for_insert
+                    result["message"] = f"Inserted content at page {target_page_num}."
+                    logger.info(f"📄 Case1 insert_at_page: idx={target_idx_for_insert}, new_pages={len(new_content_pages)}")
+
+                # Case 2: LLM itself chose insert_at_page
                 elif result.get("insert_mode") == "insert_at_page":
                     target_idx = result.get("target_page_index")
                     if target_idx is not None and isinstance(target_idx, int):
-                        hr_html = AIService.normalize_page_html(html)
-                        existing_pages = split_html_into_pages(hr_html)
-                        normalized = list(existing_pages)
-                        clamped = min(max(target_idx, 0), len(normalized))
-                        normalized.insert(clamped, result["html"])
-                        result["html"] = '<hr class="page-break">'.join(normalized)
-                        result["insert_mode"] = "replace"
+                        new_content_pages = _extract_new_pages_from_llm(result["html"])
+                        result["html"] = '<hr class="page-break">'.join(new_content_pages)
+                        result["insert_mode"] = "insert_at_page"
+                        result["target_page_index"] = target_idx
                         result["message"] = f"Inserted content at page {target_idx + 1}."
-                        logger.info(f"📄 AI-chosen page insert at index {clamped}, total now {len(normalized)}")
+                        logger.info(f"📄 Case2 insert_at_page: idx={target_idx}, new_pages={len(new_content_pages)}")
+
+                # Case 3: LLM returned replace+target_page_index (full-doc with new pages embedded)
+                elif result.get("insert_mode") == "replace":
+                    target_idx = result.get("target_page_index")
+                    if target_idx is not None and isinstance(target_idx, int):
+                        new_content_pages = _extract_new_pages_from_llm(result["html"])
+                        if new_content_pages:
+                            result["html"] = '<hr class="page-break">'.join(new_content_pages)
+                            result["insert_mode"] = "insert_at_page"
+                            result["target_page_index"] = target_idx
+                            result["message"] = f"Inserted content at page {target_idx + 1}."
+                            logger.info(f"📄 Case3 defensive insert: idx={target_idx}, new_pages={len(new_content_pages)}")
 
                 # ── Pass through page_settings if present ──────────────────────
                 raw_settings = result.get("page_settings")
@@ -811,13 +931,17 @@ OUTPUT FORMAT:
                 "  - DO NOT generate generic \"filler\" content. \n"
                 "  - Study the DOCUMENT CONTENT provided. Your new content must be specific, using the same terminology, technical depth, and context as the existing text.\n"
                 "  - If the user asks for \"proposed solution\", analyze their problem and propose a logical, tailored technical architecture or process, even if not explicitly provided in the context. Be creative but professional.\n\n"
+                "SELF-CORRECTION MODE:\n"
+                "  - If the instruction contains 'AUTOCORRECT_REQUIRED', it means your previous attempt was rejected by a senior reviewer.\n"
+                "  - PRIORITIZE the 'FIX INSTRUCTIONS' and 'REVIEWER FEEDBACK' provided in the message.\n"
+                "  - Address every critique mentioned by the reviewer to ensure the second pass passes audit.\n\n"
                 "If the instruction starts with 'ANSWER_ONLY:', ALWAYS return action_type 'answer' and do NOT modify the document.\n\n"
                 "═══════════════════════════════════════════════════════════\n"
                 "OUTPUT FORMAT — Always return a single valid JSON object:\n"
                 "═══════════════════════════════════════════════════════════\n"
                 '{\n'
                 '  "action_type": "html_update" | "page_operation" | "answer" | "clarify",\n'
-                '  "html": "<complete updated document HTML>",  // html_update only\n'
+                '  "html": "SEE CRITICAL RULES BELOW — content depends on insert_mode",  // html_update only\n'
                 '  "page_operation": {                          // page_operation only\n'
                 '    "action": "add_pages" | "delete_page" | "insert_page" | "move_page",\n'
                 '    "count": N,        // add_pages: how many blank pages\n'
@@ -828,7 +952,12 @@ OUTPUT FORMAT:
                 '    "content_hint": "blank"\n'
                 '  },\n'
                 '  "insert_mode": "replace" | "append" | "prepend" | "insert_at_page",\n'
-                '  "target_page_index": 0,   // insert_at_page: 0-based; else null\n'
+                '  "target_page_index": 0,   // insert_at_page: 0-based index; else null\n'
+                '  // *** CRITICAL — html field content rules by insert_mode ***\n'
+                '  // insert_at_page → html = ONLY the NEW page content. NO existing pages. Backend merges automatically.\n'
+                '  // append/prepend  → html = ONLY the NEW page(s) being added. NO existing pages.\n'
+                '  // replace         → html = the COMPLETE updated document (ALL existing pages with edits applied).\n'
+                '  // NEVER reproduce the full document when using insert_at_page, append, or prepend.\n'
                 '  "page_settings": null,    // or {size, orientation, margins, headerSize, footerSize}\n'
                 '  "message": "Short description of what was done",\n'
                 '  "answer": "Full answer text"  // answer/clarify only\n'
@@ -844,16 +973,18 @@ OUTPUT FORMAT:
                 "  'remove the last page' → action: delete_page, page_number: (use total_pages from context)\n"
                 "  'insert a blank page after page 2' → action: insert_page, after_page: 2\n"
                 "  'move page 3 to page 1' → action: move_page, from_page: 3, to_page: 1\n\n"
-                "html_update insert_mode=prepend (generates content, adds at beginning):\n"
+                "html_update insert_mode=prepend (adds at beginning — html = ONLY the new pages, NOT existing content):\n"
                 "  'add a cover page with title X'\n"
                 "  'add a title page'\n\n"
-                "html_update insert_mode=append (generates content, adds at end):\n"
+                "html_update insert_mode=append (adds at end — html = ONLY the new pages, NOT existing content):\n"
                 "  'add a conclusion page'\n"
                 "  'add a references section at the end'\n\n"
-                "html_update insert_mode=insert_at_page (generates content, inserts at specific page):\n"
+                "html_update insert_mode=insert_at_page (inserts at position — html = ONLY the NEW page content):\n"
                 "  'add a table of contents after page 1' → target_page_index: 1\n"
-                "  'insert a methodology section on page 3' → target_page_index: 2\n\n"
-                "html_update insert_mode=replace (modifies existing content):\n"
+                "  'insert a methodology section on page 3' → target_page_index: 2\n"
+                "  'add abstract and UML diagram after the introduction' → target_page_index: (1-based index of intro page)\n"
+                "  *** CRITICAL: html MUST contain ONLY the new content. NEVER include existing pages. Backend inserts automatically. ***\n\n"
+                "html_update insert_mode=replace (modifies existing content — html = COMPLETE document with all pages):\n"
                 "  'improve this section', 'expand the introduction', 'fix the grammar'\n"
                 "  'make the title bold', 'add a column to the table'\n"
                 "  'convert the table to a bar chart' → replace table with Chart.js canvas HTML\n"
@@ -902,7 +1033,19 @@ OUTPUT FORMAT:
                 "9. COVER PAGE VERTICAL CENTERING — When user says 'center on the page' or 'title in the middle':\n"
                 "   - Add data-content-align='center' to the <div data-type='page'> element of that page.\n"
                 "   - Remove ALL empty <p></p> from that page.\n"
-                "   CORRECT: <div data-type='page' data-content-align='center' class='page'><h1 style='text-align:center; font-size:4em; font-weight:800; color:#1a202c;'>Title</h1></div>\n"
+                "   CORRECT: <div data-type='page' data-content-align='center' class='page'><h1 style='text-align:center; font-size:4em; font-weight:800; color:#1a202c;'>Title</h1></div>\n\n"
+                "10. DIAGRAMS (FLOWCHARTS, UML, DFD, CLASS DIAGRAMS — DOCUMENT-AWARE):\n"
+                "   - Use the following tag format: <div data-type='diagram' data-code='[MERMAID_CODE]' data-title='[TITLE]' data-caption='[CAPTION]'></div>\n"
+                "   - [MERMAID_CODE] must be a valid Mermaid.js string (e.g., 'graph TD\\nA-->B').\n"
+                "   - CRITICAL: Always generate diagrams FROM the actual document content. Read the provided HTML, identify real entities, classes, components, flows, and relationships.\n"
+                "   - Diagram nodes MUST use the actual names/terms from the document. NEVER use placeholder labels like 'A', 'B', 'Node1', 'System', 'Process'.\n"
+                "   - For UML class diagram: identify real classes/modules from the document with their actual methods and attributes.\n"
+                "   - For architecture diagram: use the actual components/services/technologies named in the document.\n"
+                "   - For flowchart: represent the actual process described in the document with real step names.\n"
+                "   - Example (for a doc about 'AI Planner'): <div data-type='diagram' data-code='classDiagram\\n  class AIEngine{\\n    +analyzeData()\\n    +recommend()\\n  }\\n  class TeacherPortal{\\n    +planLesson()\\n  }\\n  TeacherPortal --> AIEngine' data-title='System Class Diagram' data-caption='UML'></div>\n\n"
+                "11. DYNAMIC IMAGES:\n"
+                "   - If a specific image is requested, use: <img src='https://image.pollinations.ai/prompt/[ENCODED_PROMPT]?width=1024&height=1024&nologo=true' style='max-width:100%; height:auto; display:block; margin:20px auto; border-radius:8px;'>\n"
+                "   - [ENCODED_PROMPT] should be a detailed, artistic prompt for the image generation engine.\n"
             )
 
             # ── User prompt with per-request context ──────────────────────────
@@ -933,7 +1076,7 @@ OUTPUT FORMAT:
                 user=user_prompt,
                 model=model,
                 temperature=0.3,
-                max_tokens=4096,
+                max_tokens=6000,
                 json_mode=True,
             )
 
@@ -973,19 +1116,76 @@ OUTPUT FORMAT:
 
             action_type = result.get('action_type', 'html_update')
 
+            # ── Override LLM's target_page_index using section-name scan ─────
+            # LLMs frequently compute the wrong page index for "after [section]"
+            # instructions. We re-derive the correct index by scanning the original
+            # document pages for the heading text and ignore the LLM's guess.
+            if action_type == 'html_update' and result.get('target_page_index') is not None:
+                section_name = AIService.extract_after_section(instruction)
+                if section_name:
+                    hr_orig_scan = AIService.normalize_page_html(html)
+                    orig_pages_scan = _split_pages(hr_orig_scan)
+                    found_idx = AIService.find_section_page_index(orig_pages_scan, section_name)
+                    if found_idx is not None:
+                        correct_idx = found_idx + 1  # insert AFTER the section page
+                        if correct_idx != result.get('target_page_index'):
+                            logger.info(
+                                f"📍 Section '{section_name}' found on page index {found_idx}. "
+                                f"Overriding LLM target_page_index {result.get('target_page_index')} → {correct_idx}"
+                            )
+                        result['target_page_index'] = correct_idx
+
             # ── Handle insert_at_page reconstruction (html_update only) ───────
+            # DESIGN PRINCIPLE: Never merge pages on the backend. Return insert_at_page
+            # with only the new content. Frontend merges safely using editor.getHTML().
+
+            def _extract_new_pages_smart(llm_html: str) -> list[str]:
+                """Extract genuinely new page(s) from LLM output via fingerprint diff."""
+                hr_pat = re.compile(r'<hr[^>]*class=["\']page-break["\'][^>]*/?>', re.IGNORECASE)
+
+                # Normalize LLM html: extract page-div inner content if present
+                normalized_llm = AIService.normalize_page_html(llm_html)
+                all_llm_pages = [p.strip() for p in hr_pat.split(normalized_llm) if p.strip()]
+
+                if not all_llm_pages:
+                    return [llm_html.strip()]
+
+                hr_orig = AIService.normalize_page_html(html)
+                orig_parts = [p.strip() for p in hr_pat.split(hr_orig) if p.strip()]
+
+                def _fp(p: str) -> str:
+                    return re.sub(r'\s+', ' ', re.sub(r'<[^>]+>', ' ', p)).strip().lower()[:400]
+
+                orig_fps = {_fp(p) for p in orig_parts}
+                new_pages = [p for p in all_llm_pages if _fp(p) not in orig_fps]
+                return new_pages if new_pages else all_llm_pages[:1]
+
             if action_type == 'html_update' and result.get('insert_mode') == 'insert_at_page':
                 target_idx = result.get('target_page_index')
                 if target_idx is not None and isinstance(target_idx, int):
-                    hr_html = AIService.normalize_page_html(html)
-                    existing_pages = _split_pages(hr_html)
-                    normalized = list(existing_pages)
-                    clamped = min(max(target_idx, 0), len(normalized))
-                    normalized.insert(clamped, result.get('html', ''))
-                    result['html'] = '<hr class="page-break">'.join(normalized)
-                    result['insert_mode'] = 'replace'
+                    new_content = _extract_new_pages_smart(result.get('html', ''))
+                    result['html'] = '<hr class="page-break">'.join(new_content)
+                    result['insert_mode'] = 'insert_at_page'
+                    result['target_page_index'] = target_idx
                     result['message'] = f"Inserted content at page {target_idx + 1}."
-                    logger.info(f"📄 Smart edit: AI-chosen page insert at index {clamped}")
+                    logger.info(f"📄 Smart edit insert_at_page: idx={target_idx}, new_pages={len(new_content)}")
+
+            # ── Defensive fallback: LLM returned replace+target_page_index ───
+            # Extract new pages by fingerprint diff and return insert_at_page so
+            # the frontend handles the merge with the live editor content.
+            elif action_type == 'html_update' and result.get('insert_mode') == 'replace':
+                target_idx = result.get('target_page_index')
+                if target_idx is not None and isinstance(target_idx, int):
+                    new_content = _extract_new_pages_smart(result.get('html', ''))
+                    if new_content:
+                        result['html'] = '<hr class="page-break">'.join(new_content)
+                        result['insert_mode'] = 'insert_at_page'
+                        result['target_page_index'] = target_idx
+                        result['message'] = f"Inserted content at page {target_idx + 1}."
+                        logger.info(
+                            f"📄 Smart edit defensive insert: idx={target_idx}, new_pages={len(new_content)}"
+                        )
+                    # else: no new pages found, plain replace — leave as-is
 
             # ── Clean up page_settings ─────────────────────────────────────────
             raw_settings = result.get('page_settings')

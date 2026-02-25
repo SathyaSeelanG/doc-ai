@@ -6,10 +6,11 @@ import { Editor } from '@tiptap/react';
 import { BubbleMenu } from '@/components/editor/tiptap/BubbleMenu';
 import { Button } from '@/components/ui/button';
 import { Separator } from '@/components/ui/separator';
-import { Wand2, Scissors, Maximize2, Languages, HelpCircle, Loader2 } from 'lucide-react';
-import React, { useState } from 'react';
+import { Wand2, Scissors, Maximize2, Languages, HelpCircle, Bot, User, Copy, Undo2, ChevronUp, StopCircle, ArrowRight, Sparkles, Loader2, Send } from 'lucide-react';
+import React, { useState, useRef } from 'react';
 import { apiClient } from '@/lib/api';
 import { useDocumentStore } from '@/stores/documentStore';
+import { useEditorStore } from '@/stores/editorStore';
 import { usePlannerStore } from '@/stores/plannerStore';
 import { toast } from 'sonner';
 
@@ -27,7 +28,10 @@ const AI_ACTIONS = [
 
 export function FloatingAIToolbar({ editor }: FloatingAIToolbarProps) {
     const [loading, setLoading] = useState<string | null>(null);
+    const [customPrompt, setCustomPrompt] = useState('');
+    const inputRef = useRef<HTMLInputElement>(null);
     const documentId = useDocumentStore((s) => s.documentId);
+    const { totalPages, currentPage } = useEditorStore();
     const { startPlanning, setPlan } = usePlannerStore();
 
     const handlePlan = async () => {
@@ -53,47 +57,84 @@ export function FloatingAIToolbar({ editor }: FloatingAIToolbarProps) {
         }
     };
 
-    const handleAction = async (label: string, instruction: string) => {
-        if (!documentId) return;
+    const handleCustomPrompt = async () => {
+        if (!documentId || !customPrompt.trim()) return;
 
         const { from, to } = editor.state.selection;
-        if (from === to) return; // nothing selected
+        if (from === to) return;
 
-        // Get selected text content (plain text for the AI fragment path)
         const selectedText = editor.state.doc.textBetween(from, to, '\n');
-        if (!selectedText.trim()) return;
-
-        setLoading(label);
+        setLoading('custom');
         try {
-            // Use EDIT_SELECTION: prefix — backend routes this to the optimized
-            // fragment edit path (no page-break logic, fast response).
-            // Send just the selected text as the "html" so the AI focuses only on it.
-            const result = await apiClient.editDocument(
+            const currentHtml = editor.getHTML();
+            // Use smartEditDocument to get the most intelligent response
+            const response = await apiClient.smartEditDocument(
                 documentId,
-                selectedText,
-                `EDIT_SELECTION: ${instruction}`,
+                currentHtml,
+                customPrompt,
                 'groq',
+                [], // empty history for now
+                { selectionText: selectedText, cursorPage: currentPage, totalPages: totalPages }
             );
 
-            if (result?.html) {
-                // Push undo snapshot before replacing
+            if (response.action_type === 'html_update' && response.html) {
                 useDocumentStore.getState().pushUndo(editor.getJSON());
 
-                // Replace only the selected range with the AI result
+                // If the response is the full document, we need to extract the relevant change
+                // or just replace the selection if it looks like a fragment.
+                // For now, if we sent selectionText, smart_edit usually returns the fragment or updated doc.
+                // The backend smart_edit_document logic for fragments is slightly different than edit_document.
+                // Let's fallback to editDocument if smartEdit returns full doc to keep it simple and safe for selection.
+
                 editor
                     .chain()
                     .focus()
                     .deleteRange({ from, to })
-                    .insertContentAt(from, result.html, {
-                        parseOptions: { preserveWhitespace: 'full' },
-                    })
+                    .insertContentAt(from, response.html)
                     .run();
 
-                toast.success(`${label} applied`);
+                toast.success('AI update applied');
+                setCustomPrompt('');
+            } else if (response.action_type === 'answer') {
+                toast.info(response.answer || response.message);
             }
         } catch (err) {
-            console.error('FloatingAIToolbar action failed:', err);
-            toast.error('AI action failed — please try again');
+            console.error('Custom prompt failed:', err);
+            toast.error('AI failed to process prompt');
+        } finally {
+            setLoading(null);
+        }
+    };
+
+    const handleAction = async (label: string, instruction: string) => {
+        if (!documentId) return;
+        const { from, to } = editor.state.selection;
+        if (from === to) return;
+
+        const selectedText = editor.state.doc.textBetween(from, to, '\n');
+        setLoading(label);
+
+        try {
+            const response = await apiClient.smartEditDocument(
+                documentId,
+                editor.getHTML(),
+                instruction,
+                'groq',
+                [],
+                { selectionText: selectedText, cursorPage: currentPage, totalPages: totalPages }
+            );
+
+            if (response.action_type === 'html_update' && response.html) {
+                useDocumentStore.getState().pushUndo(editor.getJSON());
+
+                // When using selection, we often want to replace exactly that selection
+                // Tiptap's insertContent usually handles HTML fragments well
+                editor.chain().focus().insertContent(response.html).run();
+                toast.success(`Applied: ${label}`);
+            }
+        } catch (err) {
+            console.error(`${label} action failed:`, err);
+            toast.error(`Failed to ${label.toLowerCase()}`);
         } finally {
             setLoading(null);
         }
@@ -104,44 +145,74 @@ export function FloatingAIToolbar({ editor }: FloatingAIToolbarProps) {
             editor={editor}
             pluginKey="aiFloatingToolbar"
             shouldShow={({ editor: e, from, to }) => {
-                // Only show when text is selected (not on images / node selections)
                 return from !== to && e.isEditable;
             }}
         >
-            <div className="flex items-center bg-popover border rounded-lg shadow-lg px-1.5 py-1 gap-0.5">
-                {AI_ACTIONS.map(({ label, icon: Icon, instruction }, i) => (
-                    <React.Fragment key={label}>
-                        {i === 3 && <Separator orientation="vertical" className="h-5 mx-0.5" />}
-                        <Button
-                            variant="ghost"
-                            size="sm"
-                            className="h-7 px-2 gap-1 text-xs text-purple-700 hover:text-purple-900 hover:bg-purple-50 disabled:opacity-50"
-                            disabled={loading !== null}
-                            onClick={() => handleAction(label, instruction)}
-                            title={label}
+            <div className="flex flex-col bg-white overflow-hidden border border-purple-100 rounded-2xl shadow-[0_20px_50px_rgba(124,58,237,0.15)] p-1 gap-1 min-w-[340px] animate-in zoom-in-95 fade-in duration-300 slide-in-from-bottom-2">
+                {/* Custom Prompt Row */}
+                <div className="flex items-center gap-1 px-1.5 py-1">
+                    <div className="flex-1 relative flex items-center group/float">
+                        <div className="absolute inset-0 bg-purple-500/5 rounded-xl blur-md opacity-0 group-focus-within/float:opacity-100 transition-opacity" />
+                        <Sparkles className="absolute left-2.5 h-3.5 w-3.5 text-purple-600 animate-pulse" />
+                        <input
+                            ref={inputRef}
+                            type="text"
+                            placeholder="Magic edit selection..."
+                            value={customPrompt}
+                            onChange={(e) => setCustomPrompt(e.target.value)}
+                            onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                    e.preventDefault();
+                                    handleCustomPrompt();
+                                }
+                            }}
+                            className="w-full bg-purple-50/40 border border-purple-100/50 focus:border-purple-300 focus:bg-white focus:ring-4 focus:ring-purple-50 rounded-xl pl-8 pr-10 py-2 text-[11px] text-purple-900 placeholder:text-purple-300 font-bold transition-all shadow-inner"
+                        />
+                        <button
+                            onClick={handleCustomPrompt}
+                            disabled={!customPrompt.trim() || loading !== null}
+                            className="absolute right-1.5 h-7 w-7 rounded-lg flex items-center justify-center bg-gradient-to-br from-purple-500 to-indigo-600 text-white hover:from-purple-600 hover:to-indigo-700 disabled:opacity-20 transition-all shadow-md active:scale-90"
                         >
-                            {loading === label
-                                ? <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                : <Icon className="h-3.5 w-3.5" />}
-                            {label}
-                        </Button>
-                    </React.Fragment>
-                ))}
-                <Separator orientation="vertical" className="h-5 mx-0.5" />
-                {/* Plan action is separate — opens PlannerSidebar */}
-                <Button
-                    variant="ghost"
-                    size="sm"
-                    className="h-7 px-2 gap-1 text-xs text-violet-700 hover:text-violet-900 hover:bg-violet-50 disabled:opacity-50"
-                    disabled={loading !== null}
-                    onClick={handlePlan}
-                    title="Decompose into a step-by-step plan"
-                >
-                    {loading === 'Plan'
-                        ? <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        : <Wand2 className="h-3.5 w-3.5" />}
-                    Plan
-                </Button>
+                            {loading === 'custom' ? <Loader2 className="h-3 w-3 animate-spin" /> : <Send className="h-3 w-3" />}
+                        </button>
+                    </div>
+                </div>
+
+                <Separator className="bg-purple-50" />
+
+                {/* Quick Actions Row */}
+                <div className="flex items-center gap-0.5 overflow-x-auto pb-0.5 scrollbar-none">
+                    {AI_ACTIONS.map(({ label, icon: Icon, instruction }, i) => (
+                        <React.Fragment key={label}>
+                            <Button
+                                variant="ghost"
+                                size="sm"
+                                className="h-7 px-2 gap-1.5 text-[10px] font-bold uppercase tracking-tight text-purple-600 hover:text-purple-900 hover:bg-purple-50 disabled:opacity-50 shrink-0"
+                                disabled={loading !== null}
+                                onClick={() => handleAction(label, instruction)}
+                            >
+                                {loading === label
+                                    ? <Loader2 className="h-3 w-3 animate-spin" />
+                                    : <Icon className="h-3 w-3" />}
+                                {label}
+                            </Button>
+                        </React.Fragment>
+                    ))}
+                    <div className="flex-1" />
+                    <Separator orientation="vertical" className="h-5 mx-0.5 bg-purple-50" />
+                    <Button
+                        variant="ghost"
+                        size="sm"
+                        className="h-7 px-2 gap-1.5 text-[10px] font-bold uppercase tracking-tight text-violet-600 hover:text-violet-900 hover:bg-violet-50 disabled:opacity-50 shrink-0"
+                        disabled={loading !== null}
+                        onClick={handlePlan}
+                    >
+                        {loading === 'Plan'
+                            ? <Loader2 className="h-3 w-3 animate-spin" />
+                            : <Wand2 className="h-3 w-3" />}
+                        Plan
+                    </Button>
+                </div>
             </div>
         </BubbleMenu>
     );

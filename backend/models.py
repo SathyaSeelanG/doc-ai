@@ -341,3 +341,14 @@ class SmartEditLLMResponse(BaseModel):
     page_settings: Optional[Dict[str, Any]] = None
     message: str = "Done."
     answer: Optional[str] = None
+
+class ReviewRequest(BaseModel):
+    original_html: str
+    edited_html: str
+    instruction: str
+
+class ReviewResponse(BaseModel):
+    status: Literal["pass", "fail"]
+    score: float
+    feedback: str
+    improvement_suggestions: Optional[str] = None
