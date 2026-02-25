@@ -40,22 +40,23 @@ TASK:
 Perform the requested analysis on the document.
 Return your response as a valid JSON object with the following fields:
 1. "explanation": A detailed, user-friendly explanation of your analysis.
-2. "analysis": A nested dictionary containing structured data relevant to the instruction.
-   - For summaries: include "summary" (string), "sentence_count" (int).
-   - For key points: include "key_points" (list of strings).
-   - For readability: include "score" (int/float), "level" (string), "suggestions" (list of strings).
-   - For tone: include "dominant_tone" (string), "sub_tones" (list), "analysis" (string).
-   - For statistics: include "word_count" (int), "reading_time" (float in mins), "complexity" (string).
-   - For quality/improvements: include "overall_score" (0-100), "strengths" (list), "weaknesses" (list), "recommendations" (list).
+2. "analysis": A structured dictionary containing:
+   - "stats": {"word_count": int, "character_count": int, "reading_time_minutes": float, "complexity_index": float (0-10)}
+   - "readability": {"flesch_score": float (0-100), "reading_level": string (e.g. "Executive", "Professional", "Technical")}
+   - "tone": {"primary": string, "secondary": string, "formal_score": float (0.0-1.0)}
+   - "swot": {"strengths": list[str], "weaknesses": list[str], "opportunities": list[str], "threats": list[str]}
+   - "quality_index": {"overall": float (0-100), "clarity": float (0-100), "structure": float (0-100), "impact": float (0-100)}
+   - "recommendations": list[str] (Short, actionable prompts to improve the document like '/fix grammar' or 'summarize this section')
 
 RULES:
 - Be objective and thorough.
 - Base analysis ONLY on the provided content.
 - DO NOT wrap in markdown code blocks.
+- Ensure all numeric scores are realistic based on document length and vocabulary.
 """
 
         try:
-            raw = self._provider.complete(
+            raw = await self._provider.complete(
                 system=_SYSTEM,
                 user=user,
                 temperature=0.2,

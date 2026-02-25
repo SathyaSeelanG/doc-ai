@@ -368,6 +368,36 @@
     border-radius: 0.5rem;
     padding: 0.75rem;
   }
+
+  /* ── Academic Report Utilities ── */
+  .sig-block {
+    @apply flex justify-between items-end mt-20 gap-8 w-full;
+  }
+  
+  .sig-line {
+    @apply flex flex-col items-center min-w-[150px];
+    border-top: 1px solid #000;
+    padding-top: 8px;
+    font-size: 0.9em;
+    font-weight: 600;
+  }
+
+  .dot-leaders li {
+    @apply flex items-end gap-2 mb-2;
+  }
+
+  .dot-leaders li span:first-child {
+    @apply shrink-0;
+  }
+
+  .dot-leaders li::after {
+    content: "";
+    @apply flex-1 border-b border-dotted border-slate-300 mb-1;
+  }
+
+  .dot-leaders li span:last-child {
+    @apply shrink-0 font-bold;
+  }
 }
 
 /* Page Layout */
@@ -400,8 +430,11 @@
   background-color: white;
   /* Width and height are determined by data-page-size (see rules below) */
   padding: 25.4mm;
-  box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08), 0 8px 24px rgba(0, 0, 0, 0.12);
+  border-radius: 1px;
   margin-bottom: 2rem;
+  margin-left: auto;
+  margin-right: auto;
   color: black;
   overflow: visible;
   position: relative;

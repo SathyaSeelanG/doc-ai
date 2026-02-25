@@ -68,7 +68,7 @@ RULES:
 """
 
         try:
-            raw = self._provider.complete(
+            raw = await self._provider.complete(
                 system=system,
                 user=user,
                 temperature=0.3,

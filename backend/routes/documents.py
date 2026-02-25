@@ -213,6 +213,14 @@ async def update_document(
         db_document.updated_at = datetime.utcnow()
         db.commit()
         
+        # Mark RAG index as 'indexing' immediately so the UI status bar reflects this
+        index_row = db.query(DocumentIndex).filter(DocumentIndex.doc_id == doc_id).first()
+        if not index_row:
+            index_row = DocumentIndex(doc_id=doc_id)
+            db.add(index_row)
+        index_row.status = "indexing"
+        db.commit()
+
         # Trigger background RAG indexing
         # FastAPI BackgroundTasks natively supports async functions \u2014 it awaits them
         # in the same event loop, so no wrapping needed.
@@ -278,18 +286,31 @@ async def list_documents(db: Session = Depends(get_db)):
         List of document metadata
     """
     try:
-        documents = db.query(DBDocument).filter(DBDocument.is_deleted == False).all()
+        documents = db.query(DBDocument).filter(DBDocument.is_deleted == False)\
+            .order_by(DBDocument.updated_at.desc())\
+            .all()
 
-        return [
-            {
+        results = []
+        for doc in documents:
+            # Get the very last neural operation for this document
+            last_op = db.query(AIInteraction)\
+                .filter(AIInteraction.doc_id == doc.id)\
+                .order_by(AIInteraction.timestamp.desc())\
+                .first()
+                
+            results.append({
                 "id": doc.id,
                 "title": doc.title,
                 "created_at": doc.created_at,
                 "updated_at": doc.updated_at,
-                "elements_count": len(doc.elements)
-            }
-            for doc in documents
-        ]
+                "elements_count": len(doc.elements),
+                "is_pinned": doc.is_pinned,
+                "last_ai_action": last_op.user_command if last_op else None,
+                "last_ai_type": last_op.action_taken if last_op else None,
+                "last_ai_at": last_op.timestamp if last_op else None
+            })
+            
+        return results
         
     except Exception as e:
         logger.error(f"❌ Failed to list documents: {e}")
@@ -475,8 +496,15 @@ async def export_document(doc_id: str, request: ExportRequest, db: Session = Dep
         content_to_export = request.html if request.html else doc.content
         
         if request.format == "pdf":
-            # Pass HTML content directly for now
-            pdf_bytes = export_service.export_pdf(content_to_export, doc.title)
+            # Pass HTML content and layout settings
+            pdf_bytes = export_service.export_pdf(
+                content_to_export, 
+                doc.title,
+                margins=request.margins,
+                header_size=request.header_size,
+                footer_size=request.footer_size,
+                page_size=request.page_size
+            )
             return StreamingResponse(
                 BytesIO(pdf_bytes), 
                 media_type="application/pdf", 
@@ -484,7 +512,14 @@ async def export_document(doc_id: str, request: ExportRequest, db: Session = Dep
             )
             
         elif request.format == "docx":
-            docx_bytes = export_service.export_docx(content_to_export, doc.title)
+            docx_bytes = export_service.export_docx(
+                content_to_export, 
+                doc.title,
+                margins=request.margins,
+                header_size=request.header_size,
+                footer_size=request.footer_size,
+                page_size=request.page_size
+            )
             return StreamingResponse(
                 BytesIO(docx_bytes), 
                 media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document", 
@@ -492,7 +527,14 @@ async def export_document(doc_id: str, request: ExportRequest, db: Session = Dep
             )
             
         elif request.format == "html":
-            html_content = export_service.export_html(content_to_export, doc.title)
+            html_content = export_service.export_html(
+                content_to_export, 
+                doc.title,
+                margins=request.margins,
+                header_size=request.header_size,
+                footer_size=request.footer_size,
+                page_size=request.page_size
+            )
             return StreamingResponse(
                 BytesIO(html_content.encode()), 
                 media_type="text/html", 
@@ -619,6 +661,26 @@ async def index_document(doc_id: str, db: Session = Depends(get_db)):
         return RAGStatus(status="error", chunks_count=0, message=str(e))
 
 
+@router.post("/{doc_id}/clear-index", response_model=ApiResponse)
+async def clear_document_index(doc_id: str, db: Session = Depends(get_db)):
+    """Wipe the RAG index and database metadata for a document."""
+    try:
+        rag = get_rag_service()
+        if rag.is_available:
+            rag._delete_document_chunks(doc_id)
+        
+        index_row = db.query(DocumentIndex).filter(DocumentIndex.doc_id == doc_id).first()
+        if index_row:
+            db.delete(index_row)
+            db.commit()
+            
+        return ApiResponse(success=True, message="Document semantic memory cleared")
+    except Exception as e:
+        logger.error(f"❌ Failed to clear index for {doc_id}: {e}")
+        db.rollback()
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 @router.get("/{doc_id}/rag-status", response_model=RAGStatus)
 async def get_rag_status(doc_id: str, db: Session = Depends(get_db)):
     """Return the current RAG indexing status for a document."""
@@ -660,3 +722,27 @@ async def undelete_document(doc_id: str, db: Session = Depends(get_db)):
         logger.error(f"❌ Failed to restore document: {e}")
         db.rollback()
         raise HTTPException(status_code=500, detail="Failed to restore document")
+
+
+@router.post("/{doc_id}/pin", response_model=ApiResponse)
+async def toggle_pin_document(doc_id: str, db: Session = Depends(get_db)):
+    """Toggle the pinning status of a document."""
+    try:
+        db_document = db.query(DBDocument).filter(
+            DBDocument.id == doc_id, DBDocument.is_deleted == False
+        ).first()
+
+        if not db_document:
+            raise HTTPException(status_code=404, detail="Document not found")
+
+        db_document.is_pinned = not db_document.is_pinned
+        db.commit()
+
+        status = "pinned" if db_document.is_pinned else "unpinned"
+        logger.info(f"📌 {status.capitalize()} document: {doc_id}")
+
+        return ApiResponse(success=True, message=f"Document {status}", data={"is_pinned": db_document.is_pinned})
+    except Exception as e:
+        logger.error(f"❌ Failed to toggle pin: {e}")
+        db.rollback()
+        raise HTTPException(status_code=500, detail="Failed to toggle pin")

@@ -18,7 +18,9 @@ import {
     Calendar,
     ArrowRight,
     X,
-    Search
+    Search,
+    Sparkles,
+    Undo2
 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { cn } from '@/lib/utils';
@@ -44,7 +46,8 @@ export function VersionHistoryDialog({ isOpen, onClose }: VersionHistoryDialogPr
     const [isPreviewLoading, setIsPreviewLoading] = useState(false);
     const [selectedVersionId, setSelectedVersionId] = useState<string | null>(null);
     const [selectedVersionDetail, setSelectedVersionDetail] = useState<any>(null);
-    const { documentId } = useDocumentStore();
+    const [compareMode, setCompareMode] = useState(false);
+    const { documentId, documentJson } = useDocumentStore();
 
     // Preview Editor
     const previewEditor = useEditor({
@@ -60,6 +63,24 @@ export function VersionHistoryDialog({ isOpen, onClose }: VersionHistoryDialogPr
             },
         },
     });
+
+    // Current State Editor (for comparison)
+    const currentEditor = useEditor({
+        extensions: [StarterKit, Page],
+        content: documentJson || '',
+        editable: false,
+        editorProps: {
+            attributes: {
+                class: 'prose prose-sm focus:outline-none max-w-none preview-page-content opacity-60',
+            },
+        },
+    });
+
+    useEffect(() => {
+        if (compareMode && currentEditor && documentJson) {
+            currentEditor.commands.setContent(documentJson);
+        }
+    }, [compareMode, currentEditor, documentJson]);
 
     useEffect(() => {
         if (isOpen && documentId) {
@@ -230,35 +251,60 @@ export function VersionHistoryDialog({ isOpen, onClose }: VersionHistoryDialogPr
                             {selectedVersionId ? (
                                 <>
                                     <div className="flex-1 p-8 overflow-auto custom-scrollbar">
-                                        <div className="max-w-3xl mx-auto animate-in fade-in slide-in-from-bottom-4 duration-500 pb-12">
-                                            {/* Preview Card */}
-                                            <div className="bg-white rounded-[2rem] border border-white shadow-xl p-0 min-h-[600px] relative group overflow-hidden">
-                                                <div className="absolute top-6 right-6 z-10 opacity-20 group-hover:opacity-100 transition-opacity">
-                                                    <Badge variant="outline" className="uppercase tracking-widest font-black text-[9px] px-3 py-1 bg-white/80 backdrop-blur">ReadOnly Mirror</Badge>
-                                                </div>
+                                        <div className={cn("mx-auto animate-in fade-in slide-in-from-bottom-4 duration-500 pb-12", compareMode ? "max-w-6xl" : "max-w-3xl")}>
+                                            <div className={cn("grid gap-6", compareMode ? "grid-cols-2" : "grid-cols-1")}>
 
-                                                {isPreviewLoading ? (
-                                                    <div className="absolute inset-0 flex flex-col items-center justify-center bg-white/60 backdrop-blur-sm z-20">
-                                                        <Loader2 className="h-10 w-10 animate-spin text-orange-500 mb-4" />
-                                                        <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">Reconstructing Snapshot...</p>
-                                                    </div>
-                                                ) : null}
-
-                                                <div className="preview-editor-container p-12">
-                                                    <EditorContent editor={previewEditor} />
-                                                </div>
-
-                                                {!isPreviewLoading && !selectedVersionDetail && (
-                                                    <div className="absolute inset-0 flex flex-col items-center justify-center">
-                                                        <div className="bg-slate-50 p-4 rounded-2xl">
-                                                            <Search className="w-8 h-8 text-slate-300" />
+                                                {compareMode && (
+                                                    <div className="space-y-4">
+                                                        <div className="flex items-center gap-2 px-4 py-2 bg-slate-100 rounded-xl border border-slate-200">
+                                                            <div className="h-2 w-2 rounded-full bg-slate-400" />
+                                                            <span className="text-[10px] font-black uppercase tracking-widest text-slate-500">Current Iteration</span>
                                                         </div>
-                                                        <div className="mt-4 text-center">
-                                                            <p className="text-sm font-bold text-slate-800">Preview Unavailable</p>
-                                                            <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mt-1">Select a version to reconstruct</p>
+                                                        <div className="bg-white rounded-[2rem] border border-white shadow-xl p-0 min-h-[600px] relative overflow-hidden">
+                                                            <div className="preview-editor-container p-12">
+                                                                <EditorContent editor={currentEditor} />
+                                                            </div>
                                                         </div>
                                                     </div>
                                                 )}
+
+                                                <div className="space-y-4">
+                                                    {compareMode && (
+                                                        <div className="flex items-center gap-2 px-4 py-2 bg-orange-50 rounded-xl border border-orange-100">
+                                                            <div className="h-2 w-2 rounded-full bg-orange-500 animate-pulse" />
+                                                            <span className="text-[10px] font-black uppercase tracking-widest text-orange-600">Selected Snapshot</span>
+                                                        </div>
+                                                    )}
+                                                    {/* Preview Card */}
+                                                    <div className="bg-white rounded-[2rem] border border-white shadow-xl p-0 min-h-[600px] relative group overflow-hidden">
+                                                        <div className="absolute top-6 right-6 z-10 opacity-20 group-hover:opacity-100 transition-opacity">
+                                                            <Badge variant="outline" className="uppercase tracking-widest font-black text-[9px] px-3 py-1 bg-white/80 backdrop-blur">ReadOnly Mirror</Badge>
+                                                        </div>
+
+                                                        {isPreviewLoading ? (
+                                                            <div className="absolute inset-0 flex flex-col items-center justify-center bg-white/60 backdrop-blur-sm z-20">
+                                                                <Loader2 className="h-10 w-10 animate-spin text-orange-500 mb-4" />
+                                                                <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">Reconstructing Snapshot...</p>
+                                                            </div>
+                                                        ) : null}
+
+                                                        <div className="preview-editor-container p-12">
+                                                            <EditorContent editor={previewEditor} />
+                                                        </div>
+
+                                                        {!isPreviewLoading && !selectedVersionDetail && (
+                                                            <div className="absolute inset-0 flex flex-col items-center justify-center">
+                                                                <div className="bg-slate-50 p-4 rounded-2xl">
+                                                                    <Search className="w-8 h-8 text-slate-300" />
+                                                                </div>
+                                                                <div className="mt-4 text-center">
+                                                                    <p className="text-sm font-bold text-slate-800">Preview Unavailable</p>
+                                                                    <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mt-1">Select a version to reconstruct</p>
+                                                                </div>
+                                                            </div>
+                                                        )}
+                                                    </div>
+                                                </div>
                                             </div>
                                         </div>
                                     </div>
@@ -275,8 +321,13 @@ export function VersionHistoryDialog({ isOpen, onClose }: VersionHistoryDialogPr
                                             </div>
                                         </div>
                                         <div className="flex gap-3">
-                                            <Button variant="ghost" className="rounded-xl font-bold uppercase tracking-widest text-[10px] h-12 px-6">
-                                                Compare Diffs
+                                            <Button
+                                                variant={compareMode ? "secondary" : "ghost"}
+                                                onClick={() => setCompareMode(!compareMode)}
+                                                className={cn("rounded-xl font-bold uppercase tracking-widest text-[10px] h-12 px-6", compareMode && "bg-orange-100 text-orange-700 hover:bg-orange-200 border-orange-200")}
+                                            >
+                                                <Sparkles className="w-3.5 h-3.5 mr-2" />
+                                                {compareMode ? "Exit Comparison" : "Compare with Current"}
                                             </Button>
                                             <Button
                                                 onClick={handleRestore}

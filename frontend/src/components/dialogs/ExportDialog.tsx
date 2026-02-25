@@ -45,7 +45,7 @@ const EXPORT_FORMATS = [
 export function ExportDialog({ isOpen, onClose, editor }: ExportDialogProps) {
     const [format, setFormat] = useState('pdf');
     const [isExporting, setIsExporting] = useState(false);
-    const { documentId } = useDocumentStore();
+    const { documentId, pageSettings } = useDocumentStore();
 
     const handleExport = async () => {
         if (!documentId || !editor) return;
@@ -57,7 +57,14 @@ export function ExportDialog({ isOpen, onClose, editor }: ExportDialogProps) {
 
             const response = await axios.post(
                 endpoint,
-                { format, html }, // Send HTML in body
+                {
+                    format,
+                    html,
+                    page_size: pageSettings.size.toUpperCase(),
+                    margins: pageSettings.margins,
+                    header_size: pageSettings.headerSize,
+                    footer_size: pageSettings.footerSize
+                },
                 { responseType: 'blob' }
             );
 

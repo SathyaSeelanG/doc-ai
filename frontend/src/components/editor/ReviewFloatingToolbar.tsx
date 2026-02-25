@@ -23,16 +23,9 @@ export function ReviewFloatingToolbar({ editor }: ReviewFloatingToolbarProps) {
     };
 
     const handleReject = () => {
-        // If we stored original text in the mark, we can restore it.
-        // For now, let's just use undo or delete if it's a new insertion.
-        const { originalText } = editor.getAttributes('review');
-        if (originalText) {
-            editor.chain().focus().insertContent(originalText).run();
-        } else {
-            // Fallback: just delete the reviewed portion if it was new
-            editor.chain().focus().deleteSelection().run();
-        }
-
+        // documentStore.pushUndo was called before the AI edit, so TipTap's
+        // built-in undo restores the exact pre-edit state cleanly.
+        editor.commands.undo();
         toast.error('AI change rejected', {
             icon: <X className="h-4 w-4 text-rose-500" />,
             duration: 2000,

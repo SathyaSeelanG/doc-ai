@@ -29,7 +29,8 @@ import {
     PenLine,
     Wand2,
     Search,
-    ShieldCheck
+    ShieldCheck,
+    Sigma
 } from 'lucide-react';
 
 const getSuggestionItems = ({ query }: { query: string }): SlashCommandItem[] => {
@@ -162,6 +163,34 @@ const getSuggestionItems = ({ query }: { query: string }): SlashCommandItem[] =>
                 const { setSidebarOpen, setPendingSidebarInstruction } = useEditorStore.getState();
                 setSidebarOpen(true);
                 setPendingSidebarInstruction('/diagram ');
+            },
+        },
+        {
+            title: '/math',
+            description: 'Insert TeX Equation',
+            icon: <Sigma size={14} className="text-rose-500" />,
+            command: ({ editor, range }) => {
+                editor.chain().focus().deleteRange(range).run();
+                (editor.chain().focus() as any).setMathematics({ tex: '' }).run();
+            },
+        },
+        {
+            title: '/bibliography',
+            description: 'AI-generated references',
+            icon: <FileText size={14} className="text-emerald-500" />,
+            command: ({ editor, range }) => {
+                editor.chain().focus().deleteRange(range).run();
+                const { setSidebarOpen, setPendingSidebarInstruction } = useEditorStore.getState();
+                setSidebarOpen(true);
+                setPendingSidebarInstruction('/research Add a technical bibliography relevant to this document in IEEE style.');
+            },
+        },
+        {
+            title: 'Diagram',
+            description: 'Flowchart, Sequence, Gantt diagrams.',
+            icon: <Workflow size={18} />,
+            command: ({ editor, range }) => {
+                (editor.chain().focus() as any).deleteRange(range).setDiagram().run();
             },
         },
         {

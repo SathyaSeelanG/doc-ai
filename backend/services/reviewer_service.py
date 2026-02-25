@@ -19,29 +19,24 @@ class ReviewerService:
             response = await self._provider.complete(
                 system=REVIEWER_SYSTEM_PROMPT,
                 user=(
-                    f"Original Content:\n{original_html[:2000]}\n\n"
+                    f"Original Content:\n{original_html[:20000]}\n\n"
                     f"Instruction: {instruction}\n\n"
-                    f"Edited Content:\n{edited_html[:4000]}\n\n"
+                    f"Edited Content:\n{edited_html[:50000]}\n\n"
                     "Did the edited content fulfill the instruction professionally and accurately?"
                 ),
                 temperature=0.2,
                 json_mode=True
             )
             
-            cleaned = response.strip()
-            if cleaned.startswith("```json"):
-                cleaned = cleaned[7:]
-            if cleaned.endswith("```"):
-                cleaned = cleaned[:-3]
-            
-            return json.loads(cleaned)
+            from services.json_utils import parse_ai_json
+            return parse_ai_json(response)
 
         except Exception as e:
-            logger.error(f"Review failed: {e}")
+            logger.error(f"Review failed: {e}", exc_info=True)
             return {
-                "status": "pass", # Fallback to pass if reviewer fails
-                "score": 1.0,
-                "feedback": "Reviewer service error, assuming pass.",
+                "status": "error",
+                "score": 0.0,
+                "feedback": f"Reviewer service encountered an error: {type(e).__name__}",
                 "improvement_suggestions": None
             }
 

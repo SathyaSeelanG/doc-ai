@@ -72,7 +72,7 @@ class GenerateContentRequest(BaseModel):
     tone: str = Field(default="professional", max_length=50)
     count: int = Field(default=1, ge=1, le=20)
     doc_type: str = Field(default="document", max_length=50)
-    context: Optional[str] = Field(default=None, max_length=5000)
+    context: Optional[str] = Field(default=None, max_length=50000)
     doc_id: Optional[str] = Field(default=None, max_length=100)
 
 class GenerateContentResponse(BaseModel):
@@ -98,6 +98,21 @@ class ImageGenerationResponse(BaseModel):
 class DocumentStats(BaseModel):
     word_count: int
     character_count: int
+
+# Global Search Models
+class GlobalSearchRequest(BaseModel):
+    query: str = Field(..., min_length=1, max_length=500)
+    limit: int = Field(default=10, ge=1, le=50)
+
+class GlobalSearchResult(BaseModel):
+    doc_id: str
+    title: str
+    snippet: str
+    score: float
+
+class GlobalSearchResponse(BaseModel):
+    results: List[GlobalSearchResult]
+    total: int
     reading_time_minutes: float
     complexity_index: float
 
@@ -170,7 +185,7 @@ class ResearchTaskRequest(BaseModel):
     doc_id: str = Field(..., min_length=1, max_length=100)
     html: str = Field(..., max_length=500_000)
     instruction: str = Field(..., min_length=1, max_length=2000)
-    target_text: Optional[str] = Field(default=None, max_length=5000)
+    target_text: Optional[str] = Field(default=None, max_length=50000)
     citation_style: str = Field(default="APA", max_length=20)
 
 class ResearchTaskResponse(BaseModel):
@@ -257,6 +272,9 @@ class ExportRequest(BaseModel):
     include_images: bool = True
     page_size: str = "A4"
     html: Optional[str] = None
+    margins: Optional[Dict[str, float]] = None  # in mm
+    header_size: Optional[float] = None         # in mm
+    footer_size: Optional[float] = None         # in mm
 
 class ShareResponse(BaseModel):
     """Response for sharing document"""
@@ -268,7 +286,9 @@ class ShareResponse(BaseModel):
 class PlannerRequest(BaseModel):
     """Request to create an execution plan"""
     instruction: str = Field(..., min_length=1, max_length=2000)
-    model: Optional[Literal["groq", "gemini-flash", "gemini-pro"]] = "groq"
+    doc_id: Optional[str] = None
+    html: Optional[str] = None
+    model: Optional[str] = "groq"
 
 class PlanStep(BaseModel):
     """Single step in an execution plan"""
@@ -310,7 +330,7 @@ class SmartEditRequest(BaseModel):
     chat_history: List[ChatTurn] = []   # last 5-10 turns for multi-turn context
     cursor_page: int = Field(default=1, ge=1)
     total_pages: int = Field(default=1, ge=1)
-    selection_text: str = Field(default="", max_length=5000)
+    selection_text: str = Field(default="", max_length=50000)
 
 
 class SmartEditResponse(BaseModel):
@@ -352,3 +372,17 @@ class ReviewResponse(BaseModel):
     score: float
     feedback: str
     improvement_suggestions: Optional[str] = None
+class VisionAnalyzeRequest(BaseModel):
+    """Request for multimodal image analysis"""
+    doc_id: str
+    image_data: str  # base64 encoded
+    instruction: Optional[str] = None
+    model: str = "gemini-flash"
+    image_mime_type: str = "image/png"
+
+class VisionAnalyzeResponse(BaseModel):
+    """Response from vision analysis (compatible with SmartEditResponse)"""
+    action_type: str
+    html: Optional[str] = None
+    message: str = "Analysis complete"
+    answer: Optional[str] = None

@@ -37,17 +37,22 @@ export function PageSetupDialog({ isOpen, onClose }: PageSetupDialogProps) {
         setPageSettings({ [key]: numValue });
     }
 
-    // Calculate aspect ratio for preview
     const isPortrait = pageSettings.orientation === 'portrait';
-    const isA4 = pageSettings.size === 'a4';
 
-    // Base dimensions for preview (container is roughly 200px)
-    const previewScale = 0.5;
+    const presetLayouts = [
+        { id: 'normal', name: 'Normal', margins: { top: 25.4, bottom: 25.4, left: 25.4, right: 25.4 }, icon: Maximize2 },
+        { id: 'narrow', name: 'Narrow', margins: { top: 12.7, bottom: 12.7, left: 12.7, right: 12.7 }, icon: MoveVertical },
+        { id: 'wide', name: 'Wide', margins: { top: 25.4, bottom: 25.4, left: 50.8, right: 50.8 }, icon: MoveHorizontal }
+    ];
+
+    const applyPreset = (margins: PageSettings['margins']) => {
+        setPageSettings({ margins });
+    };
 
     return (
         <Dialog open={isOpen} onOpenChange={onClose}>
-            <DialogContent className="sm:max-w-[700px] p-0 overflow-hidden border-none shadow-2xl sidebar-glass">
-                <div className="flex h-[550px]">
+            <DialogContent className="sm:max-w-[800px] p-0 overflow-hidden border-none shadow-2xl sidebar-glass">
+                <div className="flex h-[600px]">
                     {/* Settings Side */}
                     <div className="flex-1 p-8 space-y-8 overflow-y-auto bg-white/40">
                         <div className="space-y-1">
@@ -57,12 +62,36 @@ export function PageSetupDialog({ isOpen, onClose }: PageSetupDialogProps) {
                                     Page Layout
                                 </DialogTitle>
                                 <DialogDescription className="text-xs font-medium uppercase tracking-widest text-muted-foreground/60">
-                                    Configure document dimensions
+                                    Configure document dimensions & presets
                                 </DialogDescription>
                             </DialogHeader>
                         </div>
 
                         <div className="space-y-6">
+                            {/* Preset Row */}
+                            <div className="space-y-3">
+                                <Label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground ml-1">Layout Presets</Label>
+                                <div className="grid grid-cols-3 gap-3">
+                                    {presetLayouts.map(preset => (
+                                        <button
+                                            key={preset.id}
+                                            onClick={() => applyPreset(preset.margins)}
+                                            className={cn(
+                                                "flex flex-col items-center gap-2 p-3 rounded-xl border transition-all hover:bg-white active:scale-95",
+                                                JSON.stringify(pageSettings.margins) === JSON.stringify(preset.margins)
+                                                    ? "bg-white border-purple-200 shadow-sm ring-1 ring-purple-100"
+                                                    : "bg-transparent border-white/40 opacity-70 hover:opacity-100"
+                                            )}
+                                        >
+                                            <div className="p-2 rounded-lg bg-slate-50 text-slate-600 group-hover:bg-purple-50 group-hover:text-purple-600 transition-colors">
+                                                <preset.icon className="h-4 w-4" />
+                                            </div>
+                                            <span className="text-[10px] font-bold uppercase tracking-tighter">{preset.name}</span>
+                                        </button>
+                                    ))}
+                                </div>
+                            </div>
+
                             {/* Format Row */}
                             <div className="grid grid-cols-2 gap-4">
                                 <div className="space-y-2">
@@ -102,7 +131,7 @@ export function PageSetupDialog({ isOpen, onClose }: PageSetupDialogProps) {
                             {/* Margins */}
                             <div className="space-y-4">
                                 <div className="flex items-center justify-between ml-1">
-                                    <Label className="text-[10px] font-bold uppercase tracking-[0.15em] text-muted-foreground">Margins (mm)</Label>
+                                    <Label className="text-[10px] font-bold uppercase tracking-[0.15em] text-muted-foreground">Custom Margins (mm)</Label>
                                     <Layout className="h-3 w-3 text-muted-foreground/40" />
                                 </div>
                                 <div className="grid grid-cols-2 gap-x-4 gap-y-3">
@@ -129,7 +158,7 @@ export function PageSetupDialog({ isOpen, onClose }: PageSetupDialogProps) {
 
                             {/* Elements */}
                             <div className="space-y-4 pt-4 border-t border-white/40">
-                                <Label className="text-[10px] font-bold uppercase tracking-[0.15em] text-muted-foreground ml-1">Components (mm)</Label>
+                                <Label className="text-[10px] font-bold uppercase tracking-[0.15em] text-muted-foreground ml-1">Dynamic Regions (mm)</Label>
                                 <div className="grid grid-cols-2 gap-4">
                                     <div className="relative group">
                                         <Input
@@ -163,7 +192,7 @@ export function PageSetupDialog({ isOpen, onClose }: PageSetupDialogProps) {
                         {/* Background grid */}
                         <div className="absolute inset-0 opacity-10 bg-[radial-gradient(#ffffff_1px,transparent_1px)] [background-size:20px_20px]" />
 
-                        <div className="text-[10px] font-bold text-white/40 uppercase tracking-[0.2em] absolute top-8">Live Preview</div>
+                        <div className="text-[10px] font-bold text-white/40 uppercase tracking-[0.2em] absolute top-8">Live Layout Preview</div>
 
                         {/* Paper Representation */}
                         <div
@@ -182,30 +211,39 @@ export function PageSetupDialog({ isOpen, onClose }: PageSetupDialogProps) {
                             >
                                 {/* Header Indicator */}
                                 <div
-                                    className="absolute top-0 left-0 right-0 bg-purple-500/10 border-b border-purple-500/20"
+                                    className="absolute top-0 left-0 right-0 bg-indigo-500/20 border-b border-dashed border-indigo-500/30 flex items-center justify-center"
                                     style={{ height: `${(pageSettings.headerSize || 15) * 0.4}px` }}
-                                />
+                                >
+                                    <span className="text-[6px] text-indigo-500/50 font-black uppercase">Header</span>
+                                </div>
                                 {/* Footer Indicator */}
                                 <div
-                                    className="absolute bottom-0 left-0 right-0 bg-purple-500/10 border-t border-purple-500/20"
+                                    className="absolute bottom-0 left-0 right-0 bg-indigo-500/20 border-t border-dashed border-indigo-500/30 flex items-center justify-center"
                                     style={{ height: `${(pageSettings.footerSize || 15) * 0.4}px` }}
-                                />
+                                >
+                                    <span className="text-[6px] text-indigo-500/50 font-black uppercase">Footer</span>
+                                </div>
 
                                 {/* Mock Content Lines */}
-                                <div className="p-2 space-y-1.5 opacity-20 mt-4">
+                                <div className="p-2 space-y-1.5 opacity-20 mt-4 overflow-hidden">
                                     <div className="h-1 bg-slate-400 w-full rounded" />
                                     <div className="h-1 bg-slate-400 w-full rounded" />
                                     <div className="h-1 bg-slate-400 w-4/5 rounded" />
                                     <div className="h-1 bg-slate-400 w-full rounded" />
                                     <div className="h-1 bg-slate-400 w-3/4 rounded" />
+                                    <div className="h-1 bg-slate-400 w-full rounded" />
+                                    <div className="h-1 bg-slate-400 w-5/6 rounded" />
                                 </div>
                             </div>
                         </div>
 
-                        <div className="absolute bottom-8 text-[10px] font-mono text-white/30 flex items-center gap-4">
-                            <span>{pageSettings.size.toUpperCase()}</span>
-                            <span className="opacity-20">|</span>
-                            <span>{pageSettings.orientation.toUpperCase()}</span>
+                        <div className="absolute bottom-8 text-[10px] font-mono text-white/30 flex flex-col items-center gap-1">
+                            <div className="flex items-center gap-3">
+                                <span>{pageSettings.size.toUpperCase()}</span>
+                                <span className="opacity-20">|</span>
+                                <span>{pageSettings.orientation.toUpperCase()}</span>
+                            </div>
+                            <span className="text-[8px] opacity-20">Unit: Millimeters (mm)</span>
                         </div>
                     </div>
                 </div>

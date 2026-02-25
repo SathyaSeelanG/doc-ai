@@ -30,6 +30,10 @@ import {
     ChatTurn,
     SmartEditResponse,
     ReviewResponse,
+    VisionAnalyzeRequest,
+    VisionAnalyzeResponse,
+    GlobalSearchRequest,
+    GlobalSearchResponse,
 } from './types';
 
 class ApiClient {
@@ -132,6 +136,14 @@ class ApiClient {
         return response.data;
     }
 
+    async getGlobalActivity(limit = 10): Promise<AuditEntry[]> {
+        const response = await this.client.get<AuditEntry[]>(
+            '/api/ai/activity',
+            { params: { limit } }
+        );
+        return response.data;
+    }
+
     async getAuditLog(docId: string): Promise<AuditEntry[]> {
         const response = await this.client.get<AuditEntry[]>(
             API_ENDPOINTS.AI_AUDIT(docId)
@@ -169,12 +181,137 @@ class ApiClient {
         return response.data;
     }
 
+    async streamRagChat(
+        docId: string,
+        query: string,
+        onToken: (token: string) => void,
+        onSources?: (sources: string[]) => void,
+        onDone?: () => void,
+        onError?: (err: string) => void,
+        signal?: AbortSignal
+    ): Promise<void> {
+        return this.streamSse<{ type: string; token?: string; sources?: string[]; message?: string }>(
+            '/api/ai/chat/query/stream',
+            { doc_id: docId, query, top_k: 5 },
+            (data) => {
+                if (data.type === 'sources' && data.sources) onSources?.(data.sources);
+                if (data.type === 'token' && data.token) onToken(data.token);
+                if (data.type === 'error') throw new Error(data.message || 'Chat stream failed');
+                if (data.type === 'done') onDone?.();
+            },
+            onDone,
+            onError,
+            signal
+        );
+    }
+
     async generateContent(data: GenerateContentRequest): Promise<GenerateContentResponse> {
         const response = await this.client.post<GenerateContentResponse>(
             API_ENDPOINTS.AI_GENERATE_CONTENT,
             data
         );
         return response.data;
+    }
+
+    async streamGenerateContent(
+        payload: GenerateContentRequest,
+        onToken: (token: string) => void,
+        onDone?: () => void,
+        onError?: (error: string) => void,
+        signal?: AbortSignal
+    ): Promise<void> {
+        return this.streamSse<{ token: string; error?: string }>(
+            '/api/ai/generate-content/stream',
+            payload,
+            (data) => {
+                if (data.error) throw new Error(data.error);
+                if (data.token) onToken(data.token);
+            },
+            onDone,
+            onError,
+            signal
+        );
+    }
+
+    /**
+     * Universal Smart Edit with Token Streaming (A5 Upgrade)
+     */
+    async streamSmartEditDocument(
+        payload: any, // Matches SmartEditRequest
+        onToken: (token: string) => void,
+        onDone?: () => void,
+        onError?: (error: string) => void,
+        signal?: AbortSignal
+    ): Promise<void> {
+        return this.streamSse<{ token: string; error?: string }>(
+            '/api/ai/smart-edit/stream',
+            payload,
+            (data) => {
+                if (data.error) throw new Error(data.error);
+                if (data.token) onToken(data.token);
+            },
+            onDone,
+            onError,
+            signal
+        );
+    }
+
+    /**
+     * SSE Utility (Internal)
+     */
+    private async streamSse<T>(
+        endpoint: string,
+        payload: any,
+        onData: (data: T) => void,
+        onDone?: () => void,
+        onError?: (error: string) => void,
+        signal?: AbortSignal
+    ): Promise<void> {
+        try {
+            const response = await fetch(`${API_BASE_URL}${endpoint}`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                },
+                body: JSON.stringify(payload),
+                signal,
+            });
+
+            if (!response.ok) {
+                const errorData = await response.json().catch(() => ({}));
+                throw new Error(errorData.message || `Stream request failed: ${response.status}`);
+            }
+
+            const reader = response.body?.getReader();
+            if (!reader) throw new Error('Response body is not readable');
+
+            const decoder = new TextDecoder();
+            let buffer = '';
+
+            while (true) {
+                const { done, value } = await reader.read();
+                if (done) break;
+
+                buffer += decoder.decode(value, { stream: true });
+                const lines = buffer.split('\n');
+                buffer = lines.pop() || '';
+
+                for (const line of lines) {
+                    if (line.startsWith('data: ')) {
+                        try {
+                            const json = JSON.parse(line.substring(6));
+                            onData(json);
+                        } catch (e) {
+                            console.error('Failed to parse SSE line:', line);
+                        }
+                    }
+                }
+            }
+            onDone?.();
+        } catch (error: any) {
+            console.error('SSE Stream Error:', error);
+            onError?.(error.message || 'Unknown stream error');
+        }
     }
 
     // Documents
@@ -225,9 +362,21 @@ class ApiClient {
         return response.data;
     }
 
+    async pinDocument(docId: string): Promise<ApiResponse<{ is_pinned: boolean }>> {
+        const response = await this.client.post<ApiResponse<{ is_pinned: boolean }>>(API_ENDPOINTS.DOCUMENTS_PIN(docId));
+        return response.data;
+    }
+
     async indexDocument(docId: string): Promise<RAGStatus> {
         const response = await this.client.post<RAGStatus>(
             API_ENDPOINTS.DOCUMENTS_INDEX(docId)
+        );
+        return response.data;
+    }
+
+    async clearIndex(docId: string): Promise<ApiResponse> {
+        const response = await this.client.post<ApiResponse>(
+            API_ENDPOINTS.DOCUMENTS_CLEAR_INDEX(docId)
         );
         return response.data;
     }
@@ -296,10 +445,18 @@ class ApiClient {
         return response.data;
     }
 
-    async createPlan(instruction: string, model: string = 'groq'): Promise<PlannerResponse> {
+    async globalSearch(query: string, limit: number = 10): Promise<GlobalSearchResponse> {
+        const response = await this.client.post<GlobalSearchResponse>(
+            API_ENDPOINTS.AI_SEARCH_GLOBAL,
+            { query, limit }
+        );
+        return response.data;
+    }
+
+    async createPlan(docId: string, instruction: string, html: string, model: string = 'groq'): Promise<PlannerResponse> {
         const response = await this.client.post<PlannerResponse>(
             API_ENDPOINTS.AI_PLANNER_CREATE,
-            { instruction, model }
+            { doc_id: docId, instruction, html, model }
         );
         return response.data;
     }
@@ -326,6 +483,28 @@ class ApiClient {
                 selection_text: context.selectionText,
             },
             { timeout: 90000, signal },
+        );
+        return response.data;
+    }
+
+    async visionAnalyze(
+        docId: string,
+        imageData: string,
+        instruction?: string,
+        model: string = 'gemini-flash',
+        mimeType: string = 'image/png',
+        signal?: AbortSignal,
+    ): Promise<VisionAnalyzeResponse> {
+        const response = await this.client.post<VisionAnalyzeResponse>(
+            API_ENDPOINTS.AI_ANALYZE_VISION,
+            {
+                doc_id: docId,
+                image_data: imageData,
+                instruction,
+                model,
+                image_mime_type: mimeType,
+            },
+            { timeout: 90000, signal }
         );
         return response.data;
     }

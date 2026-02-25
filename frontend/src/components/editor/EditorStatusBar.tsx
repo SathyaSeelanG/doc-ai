@@ -6,7 +6,7 @@
  */
 import { Editor } from '@tiptap/react';
 import { useMemo } from 'react';
-import { CheckCircle2, Clock, Cpu, Sparkles } from 'lucide-react';
+import { CheckCircle2, Clock, Cpu, Sparkles, Workflow } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useDocumentStore } from '@/stores/documentStore';
 
@@ -30,10 +30,26 @@ function readingTime(words: number): string {
     return mins <= 1 ? '<1 min' : `${mins} min`;
 }
 
-export function EditorStatusBar({ lastSaved, className }: EditorStatusBarProps) {
+export function EditorStatusBar({ editor, lastSaved, className }: EditorStatusBarProps) {
     const wordCount = useDocumentStore((s) => s.wordCount);
     const charCount = useDocumentStore((s) => s.characterCount);
     const ragStatus = useDocumentStore((s) => s.ragStatus);
+    const lastAuditEntry = useDocumentStore((s) => s.auditLog[s.auditLog.length - 1]);
+
+    const { pageCount, lineCount } = useMemo(() => {
+        if (!editor) return { pageCount: 0, lineCount: 0 };
+        let lines = 0;
+        editor.state.doc.forEach((pageNode) => {
+            if (pageNode.type.name === 'page') {
+                pageNode.forEach((child) => {
+                    if (['paragraph', 'heading', 'listItem', 'codeBlock', 'blockquote'].includes(child.type.name)) {
+                        lines++;
+                    }
+                });
+            }
+        });
+        return { pageCount: editor.state.doc.childCount, lineCount: lines };
+    }, [editor?.state.doc]);
 
     const ragLabel = useMemo(() => {
         switch (ragStatus?.status) {
@@ -55,6 +71,16 @@ export function EditorStatusBar({ lastSaved, className }: EditorStatusBarProps) 
             <span>{charCount.toLocaleString()} chars</span>
             <span className="opacity-20">·</span>
 
+            {/* Page count · line count */}
+            {pageCount > 0 && (
+                <>
+                    <span>{pageCount} {pageCount === 1 ? 'page' : 'pages'}</span>
+                    <span className="opacity-20">·</span>
+                    <span>{lineCount.toLocaleString()} lines</span>
+                    <span className="opacity-20">·</span>
+                </>
+            )}
+
             {/* Reading time */}
             <span className="flex items-center gap-0.5">
                 <Clock className="h-2.5 w-2.5" />
@@ -68,6 +94,17 @@ export function EditorStatusBar({ lastSaved, className }: EditorStatusBarProps) 
                 {ragLabel.text}
             </span>
             <span className="opacity-20">·</span>
+
+            {/* Last AI Action */}
+            {lastAuditEntry && (
+                <>
+                    <span className="flex items-center gap-1 text-orange-600/70 font-bold uppercase tracking-widest text-[8px] animate-in fade-in duration-500">
+                        <Workflow className="h-2.5 w-2.5" />
+                        Last Action: {lastAuditEntry.command.slice(0, 25)}{lastAuditEntry.command.length > 25 ? '…' : ''}
+                    </span>
+                    <span className="opacity-20">·</span>
+                </>
+            )}
 
             {/* Engine label */}
             <span className="flex items-center gap-0.5 text-purple-500/70">

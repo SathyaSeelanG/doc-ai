@@ -31,6 +31,29 @@ interface EditorState {
   // ── Selected AI model (persists across sidebar remounts) ──────────────────
   selectedModel: string;
   setSelectedModel: (model: string) => void;
+
+  // ── Dialog open/close state (replaces window event bus) ──────────────────
+  isExportOpen: boolean;
+  setExportOpen: (open: boolean) => void;
+  isFindReplaceOpen: boolean;
+  setFindReplaceOpen: (open: boolean) => void;
+  isPageSetupOpen: boolean;
+  setPageSetupOpen: (open: boolean) => void;
+  isShareOpen: boolean;
+  setShareOpen: (open: boolean) => void;
+  isVersionHistoryOpen: boolean;
+  setVersionHistoryOpen: (open: boolean) => void;
+  isKbShortcutsOpen: boolean;
+  setKbShortcutsOpen: (open: boolean) => void;
+
+  // ── Document outline panel ────────────────────────────────────────────────
+  isOutlineOpen: boolean;
+  setOutlineOpen: (open: boolean) => void;
+  toggleOutline: () => void;
+
+  // ── Command palette ───────────────────────────────────────────────────────
+  isCommandPaletteOpen: boolean;
+  setCommandPaletteOpen: (open: boolean) => void;
 }
 
 export const useEditorStore = create<EditorState>((set, get) => ({
@@ -56,4 +79,24 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   selectedModel: 'gemini-flash',
   setSelectedModel: (selectedModel) => set({ selectedModel }),
+
+  isExportOpen: false,
+  setExportOpen: (isExportOpen) => set({ isExportOpen }),
+  isFindReplaceOpen: false,
+  setFindReplaceOpen: (isFindReplaceOpen) => set({ isFindReplaceOpen }),
+  isPageSetupOpen: false,
+  setPageSetupOpen: (isPageSetupOpen) => set({ isPageSetupOpen }),
+  isShareOpen: false,
+  setShareOpen: (isShareOpen) => set({ isShareOpen }),
+  isVersionHistoryOpen: false,
+  setVersionHistoryOpen: (isVersionHistoryOpen) => set({ isVersionHistoryOpen }),
+  isKbShortcutsOpen: false,
+  setKbShortcutsOpen: (isKbShortcutsOpen) => set({ isKbShortcutsOpen }),
+
+  isOutlineOpen: false,
+  setOutlineOpen: (isOutlineOpen) => set({ isOutlineOpen }),
+  toggleOutline: () => set((state) => ({ isOutlineOpen: !state.isOutlineOpen })),
+
+  isCommandPaletteOpen: false,
+  setCommandPaletteOpen: (isCommandPaletteOpen) => set({ isCommandPaletteOpen }),
 }));

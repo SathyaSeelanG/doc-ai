@@ -30,6 +30,7 @@ BACKEND_PORT = int(os.getenv("BACKEND_PORT", "8000"))
 
 # Frontend URL for CORS
 FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:3000")
+CORS_ORIGINS = os.getenv("CORS_ORIGINS", f"{FRONTEND_URL},http://localhost:3000,http://localhost:8080,http://localhost:5173").split(",")
 
 # Upload Configuration
 UPLOAD_DIR = os.path.join(os.path.dirname(__file__), "uploads")

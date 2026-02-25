@@ -12,7 +12,8 @@ export interface StoreChatMessage {
   role: 'user' | 'assistant';
   content: string;
   timestamp: number; // epoch ms
-  actionType?: string; // 'html_update' | 'page_operation' | 'answer' | 'clarify'
+  actionType?: string; // 'html_update' | 'page_operation' | 'answer' | 'clarify' | 'analysis'
+  analysisData?: any;
 }
 
 interface ChatState {
@@ -22,6 +23,7 @@ interface ChatState {
   clearChatMessages: () => void;
   loadChatHistory: (docId: string) => Promise<void>;
   loadOlderMessages: (docId: string, offset: number) => Promise<void>;
+  updateMessage: (id: string, content: string) => void;
 }
 
 export const useChatStore = create<ChatState>((set, get) => ({
@@ -91,4 +93,11 @@ export const useChatStore = create<ChatState>((set, get) => ({
       console.error('Failed to load older messages:', error);
     }
   },
+
+  updateMessage: (id, content) =>
+    set((state) => ({
+      chatMessages: state.chatMessages.map((m) =>
+        m.id === id ? { ...m, content } : m
+      ),
+    })),
 }));

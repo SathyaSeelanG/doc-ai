@@ -184,7 +184,67 @@ class ContentGenerator:
             logger.info(f"✅ Generated {action} content for topic: {topic[:30]}")
             return content
 
+    async def stream_content(
+        self,
+        topic: str,
+        action: str = "write",
+        tone: str = "professional",
+        count: int = 1,
+        doc_type: str = "document",
+        context: Optional[str] = None,
+        model: str = "groq",
+    ):
+        """
+        Stream a specific content section in HTML.
+        Yields tokens.
+        """
+        action_prompts = {
+            "write":        f"Write detailed paragraphs about {topic}.",
+            "outline":      f"Create a structured outline for a {doc_type} about {topic}.",
+            "intro":        f"Write a compelling introduction for a {doc_type} about {topic}.",
+            "conclusion":   f"Write a strong conclusion that summarizes the document content.",
+            "continue":     "Continue writing the content naturally based on the provided context.",
+            "bullets":      f"Generate {count} key bullet points for {topic}.",
+            "product_desc": f"Write a professional product description for {topic}.",
+            "paragraphs":   f"Generate {count} detailed paragraphs about {topic}.",
+        }
+
+        base_prompt = action_prompts.get(action, f"Write about {topic}")
+
+        system = (
+            f"You are DocuMate AI, a professional content generator.\n"
+            f"Generate high-quality content in a {tone} tone for a {doc_type}.\n\n"
+            "MANDATORY OUTPUT RULES:\n"
+            "- Return ONLY valid semantic HTML fragments. No <html>/<body>. No markdown fences.\n"
+            "- H2: style=\"font-weight:700; font-size:1.6em; margin:24px 0 12px; color:#2d3748; border-bottom:2px solid #e2e8f0; padding-bottom:6px;\"\n"
+            "- H3: style=\"font-weight:600; font-size:1.2em; margin:16px 0 8px; color:#374151;\"\n"
+            "- P:  style=\"font-size:1.05em; line-height:1.8; color:#374151; margin-bottom:14px;\"\n"
+            "- UL: style=\"margin:12px 0 12px 24px; list-style-type:disc;\"\n"
+            "- OL: style=\"margin:12px 0 12px 24px; list-style-type:decimal;\"\n"
+            "- LI: style=\"margin-bottom:6px; line-height:1.7; color:#374151;\"\n"
+            "- TABLE: style=\"border-collapse:collapse; width:100%; margin:20px 0; border:1px solid #cbd5e1;\"\n"
+            "- TH: style=\"background:#1e293b; color:#fff; padding:10px 14px; font-weight:700; text-align:left; border:1px solid #334155;\"\n"
+            "- TD: style=\"padding:10px 14px; color:#374151; border:1px solid #cbd5e1;\"\n"
+            "- BLOCKQUOTE: style=\"border-left:4px solid #6366f1; background:#f5f3ff; padding:10px 14px; margin:16px 0; font-style:italic; color:#4a5568;\"\n"
+            "- CODE (inline): style=\"background:#f1f5f9; color:#0f172a; padding:2px 5px; border-radius:3px; font-size:0.88em; font-family:monospace;\"\n"
+            "- PRE: style=\"background:#0f172a; color:#e2e8f0; padding:16px; border-radius:8px; margin:16px 0; overflow-x:auto; font-size:0.9em;\""
+        )
+
+        user_msg = f"{base_prompt}\n\n"
+        if context:
+            user_msg += f"CURSOR CONTEXT / PREVIOUS CONTENT:\n{context}\n\n"
+        user_msg += f"TONE: {tone}\nDOCUMENT TYPE: {doc_type}"
+
+        try:
+            async for chunk in self._provider.stream_complete(
+                system=system,
+                user=user_msg,
+                temperature=0.7,
+                max_tokens=2000,
+                model=model
+            ):
+                # Clean up markdown fences on the fly if they appear
+                yield chunk.replace("```html", "").replace("```", "")
         except Exception as e:
-            logger.error(f"❌ Content generation failed: {e}")
-            logger.error(traceback.format_exc())
-            raise ValueError(f"Failed to generate content: {str(e)}")
+            logger.error(f"❌ Content stream failed: {e}")
+            raise

@@ -20,5 +20,10 @@ Return ONLY a valid JSON object:
 
 PEDANTIC RULES:
 - If the AI used 'filler' text (e.g., 'we will implement various solutions'), FAIL immediately.
+- If the AI used PLACEHOLDERS (e.g., '[Your Name]', '[Date]') instead of using provided project metadata, FAIL immediately.
+- If the AI REPEATED existing chapters (e.g., another 'Introduction'), FAIL immediately.
 - If the user asked for a specific placement (e.g., 'after introduction') and the AI ignored it, FAIL immediately.
+- CROSS-CHAPTER CONSISTENCY: If the new content contradicts facts or parameters established in the provided 'SEMANTIC MEMORY' block, FAIL immediately.
+- MATHJAX VALIDATION: If the AI generated complex math without using the correct LaTeX `$$...$$` or `$...$` notation, FAIL immediately.
+- DIAGRAM INTEGRITY: If the AI generated a Mermaid diagram but used placeholder labels (A, B, C) instead of real entities from the document, FAIL immediately.
 """

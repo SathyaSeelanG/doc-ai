@@ -2,7 +2,7 @@
 AI command processing routes - simplified without RAG.
 """
 
-from fastapi import APIRouter, HTTPException, Depends
+from fastapi import APIRouter, HTTPException, Depends, BackgroundTasks
 from starlette.requests import Request
 from fastapi.responses import StreamingResponse as FastAPIStreamingResponse
 from sqlalchemy.orm import Session
@@ -34,10 +34,15 @@ from models import (
     SmartEditRequest,
     ReviewRequest,
     ReviewResponse,
+    VisionAnalyzeRequest,
+    VisionAnalyzeResponse,
+    GlobalSearchRequest,
+    GlobalSearchResult,
+    GlobalSearchResponse,
 )
 from services.reviewer_service import get_reviewer_service
 from database import get_db
-from db_models import AIInteraction, DBChatMessage
+from db_models import AIInteraction, DBChatMessage, DocumentIndex
 from services.ai_service import get_ai_service
 from services.rag_service import get_rag_service
 from limiters import limiter
@@ -191,7 +196,8 @@ async def edit_document(request: EditDocumentRequest, db: Session = Depends(get_
 
 
 @router.post("/smart-edit")
-async def smart_edit(payload: SmartEditRequest, request: Request = None, db: Session = Depends(get_db)):
+@limiter.limit("30/minute")
+async def smart_edit(payload: SmartEditRequest, request: Request, background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
     """
     LLM-only universal document control endpoint.
     Every message is classified by the LLM which returns one of:
@@ -207,12 +213,31 @@ async def smart_edit(payload: SmartEditRequest, request: Request = None, db: Ses
         result = await ai_service.smart_edit_document(
             html=payload.html,
             instruction=payload.instruction,
+            doc_id=payload.doc_id,
             model=payload.model,
             chat_history=[t.dict() for t in payload.chat_history],
             cursor_page=payload.cursor_page,
             total_pages=payload.total_pages,
             selection_text=payload.selection_text,
         )
+
+        # Trigger background re-indexing if the document was updated
+        if result.get("action_type") == "html_update" and result.get("html"):
+            try:
+                rag_service = get_rag_service()
+                if rag_service.is_available:
+                    # Mark index as 'indexing' so UI status bar reflects the re-index immediately
+                    index_row = db.query(DocumentIndex).filter(DocumentIndex.doc_id == payload.doc_id).first()
+                    if not index_row:
+                        index_row = DocumentIndex(doc_id=payload.doc_id)
+                        db.add(index_row)
+                    index_row.status = "indexing"
+                    db.commit()
+                    # Queue background re-indexing via BackgroundTasks (consistent with documents route)
+                    background_tasks.add_task(rag_service.index_document, payload.doc_id, result["html"])
+                    logger.info(f"🔄 Triggered background re-indexing for {payload.doc_id}")
+            except Exception as reindex_err:
+                logger.warning(f"⚠️  Background re-indexing trigger failed: {reindex_err}")
 
         # Audit log
         try:
@@ -238,6 +263,41 @@ async def smart_edit(payload: SmartEditRequest, request: Request = None, db: Ses
         raise HTTPException(status_code=500, detail=str(e))
 
 
+@router.post("/analyze-vision", response_model=VisionAnalyzeResponse)
+@limiter.limit("10/minute")
+async def analyze_vision(payload: VisionAnalyzeRequest, request: Request, db: Session = Depends(get_db)):
+    """
+    Multimodal image analysis for screenshots and UI documentation.
+    """
+    try:
+        logger.info(f"📸 analyze-vision: doc={payload.doc_id} model={payload.model}")
+        ai_service = get_ai_service()
+        result = await ai_service.vision_analyze(
+            instruction=payload.instruction,
+            image_data=payload.image_data,
+            image_mime_type=payload.image_mime_type,
+            model=payload.model
+        )
+
+        # Log interaction
+        try:
+            db.add(AIInteraction(
+                doc_id=payload.doc_id,
+                user_command=f"Vision: {payload.instruction or 'Analyze screenshot'}",
+                action_taken=result.get('action_type', 'vision'),
+                success=True,
+                confidence=0.95
+            ))
+            db.commit()
+        except Exception as log_err:
+            logger.warning(f"⚠️  Failed to log vision interaction: {log_err}")
+
+        return result
+    except Exception as e:
+        logger.error(f"❌ analyze-vision failed: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 @router.post("/review", response_model=ReviewResponse)
 async def review_edit(payload: ReviewRequest):
     """
@@ -257,9 +317,10 @@ async def review_edit(payload: ReviewRequest):
 
 
 @router.post("/generate-content", response_model=GenerateContentResponse)
+@limiter.limit("20/minute")
 async def generate_content(
     payload: GenerateContentRequest,
-    request: Request = None,
+    request: Request,
     db: Session = Depends(get_db)
 ):
     """
@@ -337,7 +398,8 @@ async def generate_image(request: ImageGenerationRequest, db: Session = Depends(
 
 
 @router.post("/analyze-document", response_model=DocumentAnalysisResponse)
-async def analyze_document(payload: DocumentAnalysisRequest, request: Request = None, db: Session = Depends(get_db)):
+@limiter.limit("10/minute")
+async def analyze_document(payload: DocumentAnalysisRequest, request: Request, db: Session = Depends(get_db)):
     """
     Perform deep analysis on document content.
     """
@@ -370,7 +432,8 @@ async def analyze_document(payload: DocumentAnalysisRequest, request: Request = 
 
 
 @router.post("/research-task", response_model=ResearchTaskResponse)
-async def research_task(payload: ResearchTaskRequest, request: Request = None, db: Session = Depends(get_db)):
+@limiter.limit("10/minute")
+async def research_task(payload: ResearchTaskRequest, request: Request, db: Session = Depends(get_db)):
     """
     Perform AI research, fact-checking, or citation tasks.
     """
@@ -405,6 +468,34 @@ async def research_task(payload: ResearchTaskRequest, request: Request = None, d
     except Exception as e:
         logger.error(f"❌ Research failed: {e}")
         raise HTTPException(status_code=500, detail=str(e))
+
+@router.get("/activity", response_model=List[AuditEntry])
+async def get_global_activity(limit: int = 10, db: Session = Depends(get_db)):
+    """
+    Retrieve the most recent AI interactions across all documents.
+    """
+    try:
+        interactions = db.query(AIInteraction)\
+            .order_by(AIInteraction.timestamp.desc())\
+            .limit(limit)\
+            .all()
+            
+        return [
+            AuditEntry(
+                id=i.id,
+                doc_id=i.doc_id,
+                command=i.user_command,
+                action_taken=i.action_taken,
+                changes_applied=i.changes_applied or {},
+                success=i.success,
+                error_message=i.error_message,
+                timestamp=i.timestamp
+            )
+            for i in interactions
+        ]
+    except Exception as e:
+        logger.error(f"❌ Failed to retrieve global activity: {e}")
+        raise HTTPException(status_code=500, detail="Failed to retrieve activity")
 
 
 @router.get("/chat/{doc_id}", response_model=List[ChatMessage])
@@ -468,31 +559,49 @@ async def save_chat_message(request: CreateChatMessageRequest, db: Session = Dep
 @router.post("/chat/query", response_model=RAGChatResponse)
 async def rag_chat_query(request: RAGChatRequest, db: Session = Depends(get_db)):
     """
-    Answer a natural-language question about the document using RAG.
-
-    1. Retrieves the most relevant chunks from the vector store.
-    2. Sends the chunks + question to the LLM.
-    3. Returns a grounded plain-text answer (no document edits).
+    Answer a natural-language question about the document using RAG,
+    while also being aware of the user's profile metadata.
     """
+    ai_service = get_ai_service()
     rag = get_rag_service()
+    
+    # 1. Fetch chat history to extract user metadata
+    history_msgs = db.query(DBChatMessage)\
+        .filter(DBChatMessage.doc_id == request.doc_id)\
+        .order_by(DBChatMessage.timestamp.asc())\
+        .all()
+    
+    chat_history = [{"role": m.role, "content": m.content} for m in history_msgs]
+    doc_metadata = ai_service.extract_doc_metadata(chat_history)
+    
+    # 2. Retrieve document context
     chunks = rag.retrieve(request.doc_id, request.query, top_k=request.top_k)
 
     context_text = "\n\n".join(
         f"[Chunk {i + 1}]: {c.content}" for i, c in enumerate(chunks)
     ) if chunks else "(No relevant document content found — answering from general knowledge.)"
 
+    # 3. Build metadata block
+    metadata_block = ""
+    if any(doc_metadata.values()):
+        metadata_block = "═══════════════════════════════════════\nUSER & PROJECT PROFILE\n═══════════════════════════════════════\n"
+        if doc_metadata["user_name"]: metadata_block += f"User Name: {doc_metadata['user_name']}\n"
+        if doc_metadata["project_title"]: metadata_block += f"Project Title: {doc_metadata['project_title']}\n"
+        if doc_metadata["institution"]: metadata_block += f"Institution: {doc_metadata['institution']}\n"
+        metadata_block += "\n"
+
     system_prompt = (
-        "You are a knowledgeable document assistant. "
-        "Use the provided document excerpts to answer the user's question accurately and concisely. "
-        "If the answer is not contained in the excerpts, say so clearly. "
+        "You are DocuMate AI, a helpful document assistant. "
+        "Use the provided document excerpts and user profile below to answer accurately. "
+        "If the answer is not in the excerpts or profile, say so clearly. "
         "Do NOT edit or modify the document."
     )
     user_prompt = (
+        f"{metadata_block}"
         f"Document excerpts:\n{context_text}\n\n"
         f"Question: {request.query}"
     )
 
-    ai_service = get_ai_service()
     try:
         answer = await ai_service._provider.complete(
             system=system_prompt,
@@ -508,9 +617,141 @@ async def rag_chat_query(request: RAGChatRequest, db: Session = Depends(get_db))
     return RAGChatResponse(answer=answer, sources=sources, chunks_used=len(chunks))
 
 
+@router.post("/chat/query/stream")
+async def stream_rag_chat_query(request: RAGChatRequest, db: Session = Depends(get_db)):
+    """
+    Stream RAG-grounded chat results using Server-Sent Events.
+    """
+    async def event_generator():
+        try:
+            ai_service = get_ai_service()
+            rag = get_rag_service()
+            
+            # 1. Fetch chat history (same as sync)
+            history_msgs = db.query(DBChatMessage)\
+                .filter(DBChatMessage.doc_id == request.doc_id)\
+                .order_by(DBChatMessage.timestamp.asc())\
+                .all()
+            
+            chat_history = [{"role": m.role, "content": m.content} for m in history_msgs]
+            doc_metadata = ai_service.extract_doc_metadata(chat_history)
+            
+            # 2. Retrieve document context
+            chunks = rag.retrieve(request.doc_id, request.query, top_k=request.top_k)
+            
+            # Send sources first so UI can show them immediately
+            sources = [c.content[:120] + "…" for c in chunks]
+            yield f"data: {json.dumps({'type': 'sources', 'sources': sources})}\n\n"
+
+            context_text = "\n\n".join(
+                f"[Chunk {i + 1}]: {c.content}" for i, c in enumerate(chunks)
+            ) if chunks else "(No relevant document content found.)"
+
+            # 3. Build metadata block (standardized)
+            metadata_block = ""
+            if any(doc_metadata.values()):
+                metadata_block = "USER & PROJECT PROFILE:\n"
+                for k, v in doc_metadata.items():
+                    if v: metadata_block += f"{k}: {v}\n"
+                metadata_block += "\n"
+
+            system_prompt = (
+                "You are DocuMate AI, a helpful document assistant. "
+                "Use the provided excerpts to answer. Do NOT edit the document."
+            )
+            user_prompt = f"{metadata_block}Document excerpts:\n{context_text}\n\nQuestion: {request.query}"
+
+            # 4. Stream tokens
+            async for token in ai_service.stream_rag_chat(
+                system_prompt=system_prompt,
+                user_prompt=user_prompt,
+                model="groq" # Default for chat
+            ):
+                yield f"data: {json.dumps({'type': 'token', 'token': token})}\n\n"
+            
+            yield f"data: {json.dumps({'type': 'done'})}\n\n"
+
+        except Exception as e:
+            logger.error(f"❌ RAG stream error: {e}")
+            yield f"data: {json.dumps({'type': 'error', 'message': str(e)})}\n\n"
+
+    return FastAPIStreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
+    )
+
+
 # ---------------------------------------------------------------------------
 # SSE streaming endpoint for edit-document  (A5)
 # ---------------------------------------------------------------------------
+
+@router.post("/generate-content/stream")
+async def stream_generate_content(payload: GenerateContentRequest, request: Request):
+    """
+    Stream generated content tokens using Server-Sent Events.
+    """
+    async def event_generator():
+        try:
+            ai_service = get_ai_service()
+            async for token in ai_service.stream_content(
+                topic=payload.topic,
+                action=payload.action,
+                tone=payload.tone,
+                count=payload.count,
+                doc_type=payload.doc_type,
+                context=payload.context,
+                model=payload.model or "groq"
+            ):
+                # Format as SSE data
+                yield f"data: {json.dumps({'token': token})}\n\n"
+        except Exception as e:
+            logger.error(f"❌ Content stream error: {e}")
+            yield f"data: {json.dumps({'error': str(e)})}\n\n"
+
+    return FastAPIStreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+@router.post("/smart-edit/stream")
+async def stream_smart_edit_document(payload: SmartEditRequest, request: Request):
+    """
+    Stream smart-edit document tokens (raw HTML) using Server-Sent Events.
+    Useful for 'Magic Continue' and other long content-generation tasks.
+    """
+    async def event_generator():
+        try:
+            ai_service = get_ai_service()
+            async for token in ai_service.stream_smart_edit_document(
+                html=payload.html,
+                instruction=payload.instruction,
+                doc_id=payload.doc_id,
+                model=payload.model,
+                chat_history=[t.dict() for t in payload.chat_history],
+                cursor_page=payload.cursor_page,
+                total_pages=payload.total_pages,
+                selection_text=payload.selection_text
+            ):
+                yield f"data: {json.dumps({'token': token})}\n\n"
+        except Exception as e:
+            logger.error(f"❌ Smart-edit stream error: {e}")
+            yield f"data: {json.dumps({'error': str(e)})}\n\n"
+
+    return FastAPIStreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
 
 @router.post("/edit-document/stream")
 async def edit_document_stream(request: EditDocumentRequest):
@@ -563,6 +804,46 @@ async def edit_document_stream(request: EditDocumentRequest):
             "X-Accel-Buffering": "no",
         },
     )
+
+
+@router.post("/search/global", response_model=GlobalSearchResponse)
+async def global_search(payload: GlobalSearchRequest, db: Session = Depends(get_db)):
+    """
+    Search across all documents using RAG.
+    """
+    try:
+        rag = get_rag_service()
+        if not rag.is_available:
+            return GlobalSearchResponse(results=[], total=0)
+            
+        chunks = rag.global_search(payload.query, limit=payload.limit)
+        
+        # We need document titles for the results
+        # Collect distinct doc_ids
+        doc_ids = list(set(c.metadata.get("doc_id") for c in chunks if c.metadata.get("doc_id")))
+        
+        # Fetch documents to get titles
+        from db_models import DBDocument
+        docs = db.query(DBDocument).filter(DBDocument.id.in_(doc_ids)).all()
+        doc_map = {d.id: d.title for d in docs}
+        
+        results = []
+        for c in chunks:
+            doc_id = c.metadata.get("doc_id")
+            if not doc_id:
+                continue
+                
+            results.append(GlobalSearchResult(
+                doc_id=doc_id,
+                title=doc_map.get(doc_id, "Untitled Document"),
+                snippet=c.content,
+                score=c.score or 0.0
+            ))
+        
+        return GlobalSearchResponse(results=results, total=len(results))
+    except Exception as e:
+        logger.error(f"❌ Global search route failed: {e}")
+        raise HTTPException(status_code=500, detail="Global search failed")
 
 
 @router.get("/health")

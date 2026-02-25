@@ -3,8 +3,11 @@ from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 import logging
 import traceback
+import os
 
 logger = logging.getLogger(__name__)
+
+_DEBUG = os.getenv("DEBUG", "false").lower() in ("true", "1", "yes")
 
 class GlobalErrorHandler(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
@@ -20,6 +23,7 @@ class GlobalErrorHandler(BaseHTTPMiddleware):
                     "success": False,
                     "message": "Internal Server Error",
                     "error": type(e).__name__,
-                    "detail": str(e),
+                    # Only expose details in debug mode to prevent info leaks
+                    "detail": str(e) if _DEBUG else "An unexpected error occurred. Check server logs for details.",
                 }
             )

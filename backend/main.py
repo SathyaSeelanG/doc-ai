@@ -171,14 +171,11 @@ async def general_exception_handler(request, exc):
 
 
 # Configure CORS
+from config import CORS_ORIGINS
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        FRONTEND_URL,
-        "http://localhost:3000",
-        "http://localhost:8080",  # Vite default port
-        "http://localhost:5173",  # Vite alternative port
-    ],
+    allow_origins=CORS_ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

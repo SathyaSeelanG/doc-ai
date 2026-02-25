@@ -6,13 +6,14 @@ import { Editor } from '@tiptap/react';
 import { BubbleMenu } from '@/components/editor/tiptap/BubbleMenu';
 import { Button } from '@/components/ui/button';
 import { Separator } from '@/components/ui/separator';
-import { Wand2, Scissors, Maximize2, Languages, HelpCircle, Bot, User, Copy, Undo2, ChevronUp, StopCircle, ArrowRight, Sparkles, Loader2, Send } from 'lucide-react';
+import { Wand2, Scissors, Maximize2, Languages, HelpCircle, Bot, User, Copy, Undo2, ChevronUp, StopCircle, ArrowRight, Sparkles, Loader2, Send, X } from 'lucide-react';
 import React, { useState, useRef } from 'react';
 import { apiClient } from '@/lib/api';
 import { useDocumentStore } from '@/stores/documentStore';
 import { useEditorStore } from '@/stores/editorStore';
 import { usePlannerStore } from '@/stores/plannerStore';
 import { toast } from 'sonner';
+import { cn } from '@/lib/utils';
 
 interface FloatingAIToolbarProps {
     editor: Editor;
@@ -26,82 +27,20 @@ const AI_ACTIONS = [
     { label: 'Explain', icon: HelpCircle, instruction: 'Rewrite the selected text as a simple, clear explanation suitable for a general audience.' },
 ] as const;
 
-export function FloatingAIToolbar({ editor }: FloatingAIToolbarProps) {
+export function FloatingAIToolbar({ editor }: FloatingAIToolbarProps): JSX.Element {
     const [loading, setLoading] = useState<string | null>(null);
     const [customPrompt, setCustomPrompt] = useState('');
+    const abortControllerRef = useRef<AbortController | null>(null);
     const inputRef = useRef<HTMLInputElement>(null);
+
     const documentId = useDocumentStore((s) => s.documentId);
-    const { totalPages, currentPage } = useEditorStore();
+    const { totalPages, currentPage, selectedModel } = useEditorStore();
     const { startPlanning, setPlan } = usePlannerStore();
 
-    const handlePlan = async () => {
-        try {
-            setLoading('Plan');
-            const { from, to } = editor.state.selection;
-            const text = editor.state.doc.textBetween(from, to, ' ');
-            if (!text.trim()) return;
-
-            startPlanning();
-            const plan = await apiClient.createPlan(text);
-            const planGoal = plan.goal || text;
-            const stepsWithStatus = (plan.steps || []).map(s => ({
-                ...s,
-                status: 'pending' as const,
-            }));
-            setPlan(planGoal, stepsWithStatus);
-        } catch (err) {
-            console.error('Planning failed:', err);
-            toast.error('Planning failed — please try again');
-        } finally {
-            setLoading(null);
-        }
-    };
-
-    const handleCustomPrompt = async () => {
-        if (!documentId || !customPrompt.trim()) return;
-
-        const { from, to } = editor.state.selection;
-        if (from === to) return;
-
-        const selectedText = editor.state.doc.textBetween(from, to, '\n');
-        setLoading('custom');
-        try {
-            const currentHtml = editor.getHTML();
-            // Use smartEditDocument to get the most intelligent response
-            const response = await apiClient.smartEditDocument(
-                documentId,
-                currentHtml,
-                customPrompt,
-                'groq',
-                [], // empty history for now
-                { selectionText: selectedText, cursorPage: currentPage, totalPages: totalPages }
-            );
-
-            if (response.action_type === 'html_update' && response.html) {
-                useDocumentStore.getState().pushUndo(editor.getJSON());
-
-                // If the response is the full document, we need to extract the relevant change
-                // or just replace the selection if it looks like a fragment.
-                // For now, if we sent selectionText, smart_edit usually returns the fragment or updated doc.
-                // The backend smart_edit_document logic for fragments is slightly different than edit_document.
-                // Let's fallback to editDocument if smartEdit returns full doc to keep it simple and safe for selection.
-
-                editor
-                    .chain()
-                    .focus()
-                    .deleteRange({ from, to })
-                    .insertContentAt(from, response.html)
-                    .run();
-
-                toast.success('AI update applied');
-                setCustomPrompt('');
-            } else if (response.action_type === 'answer') {
-                toast.info(response.answer || response.message);
-            }
-        } catch (err) {
-            console.error('Custom prompt failed:', err);
-            toast.error('AI failed to process prompt');
-        } finally {
+    const stopGeneration = () => {
+        if (abortControllerRef.current) {
+            abortControllerRef.current.abort();
+            abortControllerRef.current = null;
             setLoading(null);
         }
     };
@@ -112,29 +51,122 @@ export function FloatingAIToolbar({ editor }: FloatingAIToolbarProps) {
         if (from === to) return;
 
         const selectedText = editor.state.doc.textBetween(from, to, '\n');
+
+        if (loading) {
+            stopGeneration();
+            return;
+        }
+
         setLoading(label);
+        const reviewId = crypto.randomUUID();
+        const abortCtrl = new AbortController();
+        abortControllerRef.current = abortCtrl;
 
         try {
-            const response = await apiClient.smartEditDocument(
-                documentId,
-                editor.getHTML(),
-                instruction,
-                'groq',
-                [],
-                { selectionText: selectedText, cursorPage: currentPage, totalPages: totalPages }
+            let fullResult = '';
+
+            // 1. Initial replacement with an empty review mark to anchor the streaming
+            editor.chain().focus().command(({ tr, state }) => {
+                const reviewMark = state.schema.marks.review.create({ id: reviewId, originalText: selectedText });
+                tr.replaceWith(from, to, state.schema.text(' ', [reviewMark]));
+                return true;
+            }).run();
+
+            const streamInstruction = label === 'custom'
+                ? `${instruction}. IMPORTANT: Return ONLY the raw content to replace the selection with.`
+                : `${instruction}. Return ONLY the processed version of the text. Do not explain.`;
+
+            await apiClient.streamSmartEditDocument(
+                {
+                    doc_id: documentId,
+                    html: editor.getHTML(),
+                    instruction: streamInstruction,
+                    model: selectedModel,
+                    chat_history: [],
+                    cursor_page: currentPage,
+                    total_pages: totalPages,
+                    selection_text: selectedText
+                },
+                (token) => {
+                    fullResult += token;
+
+                    // Update the review mark content in real-time
+                    editor.commands.command(({ tr, state }) => {
+                        const reviewMark = state.schema.marks.review.create({ id: reviewId, originalText: selectedText });
+                        const content = state.schema.text(fullResult || ' ', [reviewMark]);
+
+                        // We need to find where our review mark is now (it might have moved if other edits happened, 
+                        // though unlikely during a focused stream)
+                        let start = -1;
+                        tr.doc.descendants((node, pos) => {
+                            if (node.marks.some(m => m.type.name === 'review' && m.attrs.id === reviewId)) {
+                                if (start === -1) start = pos;
+                                return true;
+                            }
+                            return true;
+                        });
+
+                        if (start !== -1) {
+                            // Find the end of this specific review mark cluster
+                            let end = start;
+                            tr.doc.nodesBetween(start, tr.doc.content.size, (node, pos) => {
+                                if (node.marks.some(m => m.type.name === 'review' && m.attrs.id === reviewId)) {
+                                    end = pos + node.nodeSize;
+                                    return true;
+                                }
+                                return false;
+                            });
+
+                            tr.replaceWith(start, end, content);
+                        }
+                        return true;
+                    });
+                },
+                () => {
+                    setLoading(null);
+                    abortControllerRef.current = null;
+                    toast.success(`${label} applied! ✨`);
+                    setCustomPrompt('');
+                },
+                (err) => {
+                    setLoading(null);
+                    abortControllerRef.current = null;
+                    if (err !== 'aborted') {
+                        toast.error(`Failed to ${label.toLowerCase()}`);
+                    } else {
+                        toast.info('Generation stopped');
+                    }
+                },
+                abortCtrl.signal
             );
-
-            if (response.action_type === 'html_update' && response.html) {
-                useDocumentStore.getState().pushUndo(editor.getJSON());
-
-                // When using selection, we often want to replace exactly that selection
-                // Tiptap's insertContent usually handles HTML fragments well
-                editor.chain().focus().insertContent(response.html).run();
-                toast.success(`Applied: ${label}`);
-            }
         } catch (err) {
             console.error(`${label} action failed:`, err);
-            toast.error(`Failed to ${label.toLowerCase()}`);
+            setLoading(null);
+            abortControllerRef.current = null;
+        }
+    };
+
+    const handleCustomPrompt = () => handleAction('custom', customPrompt);
+
+    const handlePlan = async () => {
+        try {
+            setLoading('Plan');
+            const { from, to } = editor.state.selection;
+            const text = editor.state.doc.textBetween(from, to, ' ');
+            if (!text.trim()) return;
+
+            startPlanning();
+            const plan = await apiClient.createPlan(documentId || '', text, editor.getHTML(), selectedModel);
+            const planGoal = plan.goal || text;
+            const stepsWithStatus = (plan.steps || []).map((s: any) => ({
+                ...s,
+                status: 'pending' as const,
+            }));
+            setPlan(planGoal, stepsWithStatus);
+            toast.success("Strategy generated! Review Mission Control.");
+        } catch (err) {
+            console.error('Local Planning failed:', err);
+            toast.error('Planning failed — please try again');
         } finally {
             setLoading(null);
         }
@@ -170,10 +202,15 @@ export function FloatingAIToolbar({ editor }: FloatingAIToolbarProps) {
                         />
                         <button
                             onClick={handleCustomPrompt}
-                            disabled={!customPrompt.trim() || loading !== null}
-                            className="absolute right-1.5 h-7 w-7 rounded-lg flex items-center justify-center bg-gradient-to-br from-purple-500 to-indigo-600 text-white hover:from-purple-600 hover:to-indigo-700 disabled:opacity-20 transition-all shadow-md active:scale-90"
+                            className={cn(
+                                "absolute right-1.5 h-7 w-7 rounded-lg flex items-center justify-center transition-all shadow-md active:scale-90",
+                                loading === 'custom'
+                                    ? "bg-rose-500 text-white"
+                                    : "bg-gradient-to-br from-purple-500 to-indigo-600 text-white hover:from-purple-600 hover:to-indigo-700"
+                            )}
+                            disabled={!customPrompt.trim() && loading === null}
                         >
-                            {loading === 'custom' ? <Loader2 className="h-3 w-3 animate-spin" /> : <Send className="h-3 w-3" />}
+                            {loading === 'custom' ? <X className="h-3 w-3" /> : <Send className="h-3 w-3" />}
                         </button>
                     </div>
                 </div>
@@ -187,12 +224,17 @@ export function FloatingAIToolbar({ editor }: FloatingAIToolbarProps) {
                             <Button
                                 variant="ghost"
                                 size="sm"
-                                className="h-7 px-2 gap-1.5 text-[10px] font-bold uppercase tracking-tight text-purple-600 hover:text-purple-900 hover:bg-purple-50 disabled:opacity-50 shrink-0"
-                                disabled={loading !== null}
+                                className={cn(
+                                    "h-7 px-2 gap-1.5 text-[10px] font-bold uppercase tracking-tight shrink-0",
+                                    loading === label
+                                        ? "text-rose-600 bg-rose-50"
+                                        : "text-purple-600 hover:text-purple-900 hover:bg-purple-50"
+                                )}
+                                disabled={loading !== null && loading !== label}
                                 onClick={() => handleAction(label, instruction)}
                             >
                                 {loading === label
-                                    ? <Loader2 className="h-3 w-3 animate-spin" />
+                                    ? <X className="h-3 w-3" />
                                     : <Icon className="h-3 w-3" />}
                                 {label}
                             </Button>

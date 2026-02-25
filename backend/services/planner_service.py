@@ -11,14 +11,37 @@ class PlannerService:
     def __init__(self):
         self._provider = get_llm_provider()
 
-    async def create_plan(self, instruction: str, model: str = "llama3-70b-8192") -> Dict[str, Any]:
+    async def create_plan(
+        self, 
+        instruction: str, 
+        doc_id: Optional[str] = None,
+        html: Optional[str] = None,
+        model: str = "llama3-70b-8192"
+    ) -> Dict[str, Any]:
         """
-        Decompose a high-level user instruction into a structured execution plan.
+        Decompose a high-level user instruction into a structured execution plan,
+        grounded in the existing document context.
         """
         try:
+            # 1. Gather Context
+            context_block = ""
+            if doc_id and instruction:
+                from services.rag_service import get_rag_service
+                rag = get_rag_service()
+                if rag.is_available:
+                    chunks = rag.retrieve(doc_id, instruction, top_k=3)
+                    if chunks:
+                        context_block = "\nExisting Document Context (Relevant Snippets):\n"
+                        context_block += "\n".join([f"• {c.content}" for c in chunks])
+            
+            # 2. Add Project Metadata if possible
+            # (In a real scenario, we might pass chat history here too)
+
+            user_prompt = f"User Request: {instruction}\n{context_block}"
+            
             response = await self._provider.complete(
                 system=PLANNER_SYSTEM_PROMPT,
-                user=f"User Request: {instruction}",
+                user=user_prompt,
                 model=model,
                 json_mode=True
             )

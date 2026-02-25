@@ -14,6 +14,9 @@ interface PlannerState {
     steps: PlanStep[];
     isPlanning: boolean;
     isExecuting: boolean;
+    isPaused: boolean;
+    showPlanner: boolean;
+    togglePlanner: () => void;
 
     // ── Planner ↔ AISidebar coordination (replaces window event bus) ──────────
     // Set by PlannerSidebar to trigger an AI step; cleared by AISidebar after reading.
@@ -29,6 +32,9 @@ interface PlannerState {
     stopPlanning: () => void;
     startExecution: () => void;
     stopExecution: () => void;
+    pauseExecution: () => void;
+    resumeExecution: () => void;
+    retryStep: (id: number) => void;
     reset: () => void;
 }
 
@@ -37,6 +43,9 @@ export const usePlannerStore = create<PlannerState>((set) => ({
     steps: [],
     isPlanning: false,
     isExecuting: false,
+    isPaused: false,
+    showPlanner: false,
+    togglePlanner: () => set((state) => ({ showPlanner: !state.showPlanner })),
 
     pendingInstruction: null,
     setPendingInstruction: (pendingInstruction) => set({ pendingInstruction }),
@@ -52,8 +61,14 @@ export const usePlannerStore = create<PlannerState>((set) => ({
     startPlanning: () => set({ isPlanning: true }),
     stopPlanning: () => set({ isPlanning: false }),
 
-    startExecution: () => set({ isExecuting: true }),
-    stopExecution: () => set({ isExecuting: false }),
+    startExecution: () => set({ isExecuting: true, isPaused: false }),
+    stopExecution: () => set({ isExecuting: false, isPaused: false }),
+    pauseExecution: () => set({ isPaused: true }),
+    resumeExecution: () => set({ isPaused: false }),
 
-    reset: () => set({ goal: null, steps: [], isPlanning: false, isExecuting: false })
+    retryStep: (id) => set((state) => ({
+        steps: state.steps.map((s) => s.id === id ? { ...s, status: 'pending' as const } : s)
+    })),
+
+    reset: () => set({ goal: null, steps: [], isPlanning: false, isExecuting: false, isPaused: false, showPlanner: false })
 }));

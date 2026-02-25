@@ -24,7 +24,12 @@ async def create_plan(request: PlannerRequest, db: Session = Depends(get_db)):
         logger.info(f"🧠 Planning task: {request.instruction}")
         planner = get_planner_service()
         
-        plan_data = await planner.create_plan(request.instruction, request.model)
+        plan_data = await planner.create_plan(
+            instruction=request.instruction, 
+            doc_id=request.doc_id, # Now passing doc_id for grounded planning
+            html=request.html,     # Now passing html for direct analysis
+            model=request.model
+        )
         
         # Convert to response model
         steps = [

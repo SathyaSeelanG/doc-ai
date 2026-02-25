@@ -52,10 +52,28 @@ interface DocumentState {
   ragStatus: RAGStatus;
   isIndexing: boolean;
 
+  // Analysis & Metrics
+  lastAnalysis: any | null;
+  setLastAnalysis: (analysis: any) => void;
+
   // Loading states
   isSaving: boolean;
   isProcessingCommand: boolean;
   error: string | null;
+
+  // Versions
+  versions: any[];
+  loadVersions: () => Promise<void>;
+  createVersion: () => Promise<void>;
+
+  // Comparison Hub
+  comparisonMode: {
+    active: boolean;
+    comparingToId: string | null;
+    originalContent: Content | null;
+  };
+  startComparison: (id: string, snapshot: Content, currentContent: Content) => void;
+  stopComparison: () => Content | null;
 
   // Actions - Original
   setDocumentJson: (json: Content, emitSnapshot?: boolean) => void;
@@ -75,6 +93,7 @@ interface DocumentState {
   saveToBackend: (force?: boolean) => Promise<void>;
   applyAIEdit: (edit: EditInstruction) => void;
   updateRAGStatus: () => Promise<void>;
+  clearRAGMemory: () => Promise<void>;
   // AI Actions
   pendingEdit: EditInstruction | null;
   clearPendingEdit: () => void;
@@ -165,6 +184,72 @@ export const useDocumentStore = create<DocumentState>((set, get) => ({
   error: null,
   characterCount: 0,
   wordCount: 0,
+  lastAnalysis: null,
+  versions: [],
+  comparisonMode: {
+    active: false,
+    comparingToId: null,
+    originalContent: null,
+  },
+
+  setLastAnalysis: (analysis) => set({ lastAnalysis: analysis }),
+
+  startComparison: (id, snapshot, currentContent) => {
+    set({
+      comparisonMode: {
+        active: true,
+        comparingToId: id,
+        originalContent: currentContent
+      }
+    });
+  },
+
+  stopComparison: () => {
+    const { comparisonMode } = get();
+    set({
+      comparisonMode: {
+        active: false,
+        comparingToId: null,
+        originalContent: null
+      }
+    });
+    return comparisonMode.originalContent;
+  },
+
+  loadVersions: async () => {
+    const { documentId } = get();
+    if (!documentId) return;
+    try {
+      const versions = await apiClient.listVersions(documentId);
+      set({ versions });
+    } catch (err) {
+      console.error('Failed to load versions:', err);
+    }
+  },
+
+  createVersion: async () => {
+    const { documentId, loadVersions } = get();
+    if (!documentId) return;
+    try {
+      await apiClient.createVersion(documentId);
+      await loadVersions();
+      toast.success('Version snapshot saved to cloud');
+    } catch (err) {
+      toast.error('Failed to create version');
+    }
+  },
+
+  clearRAGMemory: async () => {
+    const { documentId } = get();
+    if (!documentId) return;
+    try {
+      await apiClient.clearIndex(documentId);
+      set({ ragStatus: { status: 'idle', chunks_count: 0 } });
+      toast.success('RAG Memory cleared');
+    } catch (err) {
+      toast.error('Failed to clear memory');
+    }
+  },
 
   setDocumentJson: (json, emitSnapshot = true) => {
     // If emitSnapshot is true, it means it's a NEW action, so we clear redo stack
@@ -252,75 +337,26 @@ export const useDocumentStore = create<DocumentState>((set, get) => ({
 
         try {
           const parsed = JSON.parse(raw) as JSONContent;
-
-          // Legacy migration: wrap in Page node if not already present
-          if (parsed.type === 'doc' && parsed.content && parsed.content.length > 0 && parsed.content[0].type !== 'page') {
-            console.log('Migrating legacy content to Page format');
+          if (parsed.type === 'doc' && parsed.content?.[0]?.type !== 'page') {
             parsed.content = [{ type: 'page', content: parsed.content }];
           }
           content = parsed;
         } catch {
-          // Not JSON ─ raw HTML produced by the AI content generator.
-          // We signal the mounted editor via a custom event so it can call
-          // setContent(html) and use TipTap's full HTML parser pipeline.
-          console.log('Content is raw HTML ─ signaling editor via editorStore.pendingRawHtml');
           rawHtml = typeof raw === 'string' ? raw : '';
         }
-      }
-
-      // Load Page Settings from metadata
-      const loadedSettings = doc.metadata?.pageSettings;
-      let pageSettings = get().pageSettings;
-      if (loadedSettings) {
-        pageSettings = { ...pageSettings, ...loadedSettings };
       }
 
       set({
         documentId: doc.id,
         title: doc.metadata?.title || 'Untitled Document',
         documentJson: content,
-        pageSettings,
+        pageSettings: { ...get().pageSettings, ...doc.metadata?.pageSettings },
         error: null,
         isSaving: false
       });
 
-      // Signal the editor to inject raw HTML via the store (no setTimeout race)
       if (rawHtml !== null) {
         useEditorStore.getState().setPendingRawHtml(rawHtml);
-      }
-
-      // Check for an unsaved draft (crash recovery)
-      try {
-        const draftKey = `documate_draft_${doc.id}`;
-        const draftRaw = localStorage.getItem(draftKey);
-        if (draftRaw) {
-          const draft = JSON.parse(draftRaw) as { json: Content; timestamp: number };
-          const ageMs = Date.now() - draft.timestamp;
-          // Only offer recovery for drafts less than 24 hours old
-          if (ageMs < 86_400_000) {
-            const minutesAgo = Math.round(ageMs / 60_000);
-            const timeLabel = minutesAgo < 1 ? 'just now' : `${minutesAgo} minute${minutesAgo === 1 ? '' : 's'} ago`;
-            toast('Unsaved draft found', {
-              description: `A local draft from ${timeLabel} was found. Restore it?`,
-              duration: 15_000,
-              action: {
-                label: 'Restore',
-                onClick: () => {
-                  useDocumentStore.getState().setDocumentJson(draft.json, false);
-                  localStorage.removeItem(draftKey);
-                },
-              },
-              cancel: {
-                label: 'Dismiss',
-                onClick: () => localStorage.removeItem(draftKey),
-              },
-            });
-          } else {
-            localStorage.removeItem(draftKey);
-          }
-        }
-      } catch {
-        // localStorage unavailable — skip silently
       }
     } catch (error) {
       set({ error: (error as Error).message, isSaving: false });
@@ -332,20 +368,8 @@ export const useDocumentStore = create<DocumentState>((set, get) => ({
     if (!documentId || isSaving) return;
     if (!isDirty && !force) return;
 
-    // Size guard — warn or block before sending an oversized document
-    const jsonSize = JSON.stringify(documentJson).length;
-    if (jsonSize > 10_000_000) {
-      toast.error('Document is too large to save (>10 MB). Please split it into smaller documents.');
-      return;
-    }
-    if (jsonSize > 5_000_000) {
-      toast.warning('Document is very large (>5 MB). Consider splitting it into multiple documents.');
-    }
-
     set({ isSaving: true, error: null });
     try {
-      // Convert TipTap JSON to backend Document format
-      // For now, treating entire document as one element
       await apiClient.updateDocument(documentId, {
         id: documentId,
         elements: [{
@@ -364,10 +388,6 @@ export const useDocumentStore = create<DocumentState>((set, get) => ({
       });
 
       set({ isSaving: false, isDirty: false });
-      // Clear the local draft — backend save succeeded
-      try {
-        localStorage.removeItem(`documate_draft_${documentId}`);
-      } catch { /* ignore */ }
       await get().updateRAGStatus();
     } catch (error) {
       set({ error: (error as Error).message, isSaving: false });
@@ -378,10 +398,7 @@ export const useDocumentStore = create<DocumentState>((set, get) => ({
   clearPendingEdit: () => set({ pendingEdit: null }),
 
   applyAIEdit: (edit: EditInstruction) => {
-    // Stage the edit for the editor component to apply
     set({ pendingEdit: edit });
-
-    // Add to audit log
     get().addAuditEntry({
       command: edit.explanation,
       result: `Applied: ${edit.action}`,
@@ -390,8 +407,14 @@ export const useDocumentStore = create<DocumentState>((set, get) => ({
   },
 
   updateRAGStatus: async () => {
-    // RAG functionality has been removed in favor of direct DB access
-    set({ ragStatus: { status: 'ready', chunks_count: 0 }, isIndexing: false });
+    const { documentId } = get();
+    if (!documentId) return;
+    try {
+      const status = await apiClient.getRAGStatus(documentId);
+      set({ ragStatus: status, isIndexing: status.status === 'indexing' });
+    } catch {
+      set({ ragStatus: { status: 'error', chunks_count: 0 }, isIndexing: false });
+    }
   },
 
   setError: (error: string | null) => set({ error }),

@@ -17,6 +17,8 @@ import {
     Redo2,
     PanelTop,
     Printer,
+    Search,
+    BookOpen,
 } from 'lucide-react';
 import { Sidebar, defaultSidebarItems } from '@/components/layout/Sidebar';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
@@ -50,7 +52,7 @@ export default function DocumentPage() {
     } = useDocumentStore();
 
     const { toast } = useToast();
-    const { toggleSidebar, toggleToolbar } = useEditorStore();
+    const { toggleSidebar, toggleToolbar, toggleOutline, setCommandPaletteOpen } = useEditorStore();
 
     // Load document from URL ID
     useEffect(() => {
@@ -204,6 +206,16 @@ export default function DocumentPage() {
 
                     {/* Right: toolbar toggle + AI + save */}
                     <div className="flex items-center gap-1 shrink-0">
+                        <Button variant="ghost" size="icon"
+                            onClick={() => setCommandPaletteOpen(true)}
+                            className="h-7 w-7 hover:bg-slate-50" title="Command Palette (Ctrl+K)">
+                            <Search className="h-3.5 w-3.5" />
+                        </Button>
+                        <Button variant="ghost" size="icon"
+                            onClick={() => toggleOutline()}
+                            className="h-7 w-7 hover:bg-slate-50" title="Document Outline">
+                            <BookOpen className="h-3.5 w-3.5" />
+                        </Button>
                         <Button variant="ghost" size="icon"
                             onClick={() => toggleToolbar()}
                             className="h-7 w-7 hover:bg-muted/60" title="Toggle toolbar">

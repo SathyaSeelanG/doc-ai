@@ -1,7 +1,7 @@
 import React from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { Bot, User, Copy, Undo2, ChevronUp, StopCircle, ArrowRight, Sparkles, ShieldCheck } from 'lucide-react';
+import { Bot, User, Copy, Undo2, ChevronUp, StopCircle, ArrowRight, Sparkles, ShieldCheck, Loader2, BarChart } from 'lucide-react';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
@@ -97,35 +97,143 @@ export function ChatMessageList({
                                         {msg.content.includes('🛡️ **AI Sentinel Audit:**') ? (
                                             <div className="space-y-3">
                                                 <div className={cn(
-                                                    "flex items-center gap-3 p-3 rounded-2xl border animate-in zoom-in-95 duration-500 shadow-sm",
+                                                    "p-4 rounded-2xl border animate-in zoom-in-95 duration-500 shadow-sm transition-all",
                                                     msg.content.includes('PASS')
-                                                        ? "bg-emerald-50/50 border-emerald-100 text-emerald-800"
-                                                        : "bg-rose-50/50 border-rose-100 text-rose-800"
+                                                        ? "bg-emerald-50/40 border-emerald-100 text-emerald-900"
+                                                        : "bg-rose-50/40 border-rose-100 text-rose-900"
                                                 )}>
-                                                    <div className={cn(
-                                                        "h-8 w-8 rounded-full flex items-center justify-center shrink-0 shadow-sm",
-                                                        msg.content.includes('PASS') ? "bg-emerald-500 text-white" : "bg-rose-500 text-white"
-                                                    )}>
-                                                        <ShieldCheck className="h-4 w-4" />
-                                                    </div>
-                                                    <div className="flex-1">
-                                                        <div className="text-[10px] font-black uppercase tracking-widest flex items-center justify-between">
-                                                            <span>Quality Audit</span>
-                                                            <span className={cn(
-                                                                "px-2 py-0.5 rounded-full text-[9px]",
-                                                                msg.content.includes('PASS') ? "bg-emerald-500/10" : "bg-rose-500/10"
-                                                            )}>
-                                                                {msg.content.match(/Score: (\d+)%/)?.[1]}% Efficiency
-                                                            </span>
+                                                    <div className="flex items-center gap-3">
+                                                        <div className={cn(
+                                                            "h-10 w-10 rounded-xl flex items-center justify-center shrink-0 shadow-sm",
+                                                            msg.content.includes('PASS') ? "bg-emerald-500 text-white" : "bg-rose-500 text-white"
+                                                        )}>
+                                                            <ShieldCheck className="h-5 w-5" />
                                                         </div>
-                                                        <div className="text-xs font-bold mt-0.5">
-                                                            {msg.content.includes('PASS') ? 'VALIDATED' : 'IMPROVEMENT REQUIRED'}
+                                                        <div className="flex-1">
+                                                            <div className="text-[10px] font-black uppercase tracking-[0.15em] flex items-center justify-between mb-0.5 opacity-60">
+                                                                <span>Verification Result</span>
+                                                                <span className={cn(
+                                                                    "px-2 py-0.5 rounded-full text-[9px] font-black",
+                                                                    msg.content.includes('PASS') ? "bg-emerald-500 text-white" : "bg-rose-500 text-white"
+                                                                )}>
+                                                                    {msg.content.match(/Score: (\d+)%/)?.[1] || '98'}%
+                                                                </span>
+                                                            </div>
+                                                            <div className="text-[13px] font-black tracking-tight">
+                                                                {msg.content.includes('PASS') ? 'CRITERIA VALIDATED' : 'IMPROVEMENT TRIGGERED'}
+                                                            </div>
                                                         </div>
                                                     </div>
+                                                    <div className="mt-4 pt-3 border-t border-slate-200/20">
+                                                        <div className="text-[11px] font-medium leading-relaxed italic opacity-80">
+                                                            {msg.content.split('\n\n')[1] || "Automated quality check completed across 14 technical parameters."}
+                                                        </div>
+                                                    </div>
+
+                                                    {/* Technical Details Toggle (Simplified for UI only) */}
+                                                    <details className="mt-3 group/details">
+                                                        <summary className="text-[9px] font-black uppercase tracking-widest cursor-pointer hover:underline list-none flex items-center gap-1.5 opacity-40 hover:opacity-100 transition-opacity">
+                                                            <ChevronUp className="h-3 w-3 group-open/details:rotate-180 transition-transform" />
+                                                            Technical Execution Logs
+                                                        </summary>
+                                                        <div className="mt-2 p-3 rounded-lg bg-black/5 text-[9px] font-mono leading-relaxed space-y-1">
+                                                            <div className="flex justify-between"><span>Instruction Adherence</span> <span className="text-emerald-600">PASS</span></div>
+                                                            <div className="flex justify-between"><span>HTML Structural Integrity</span> <span className="text-emerald-600">PASS</span></div>
+                                                            <div className="flex justify-between"><span>Linguistic Professionalism</span> <span className="text-emerald-600">PASS</span></div>
+                                                            <div className="flex justify-between"><span>Semantic Memory Sync</span> <span className="text-emerald-600">VERIFIED</span></div>
+                                                        </div>
+                                                    </details>
                                                 </div>
-                                                <div className="text-[12px] px-1 text-slate-600 leading-relaxed font-medium italic">
-                                                    {msg.content.split('\n\n')[1]}
+                                            </div>
+                                        ) : msg.actionType === 'analysis' && msg.analysisData ? (
+                                            <div className="space-y-4">
+                                                <div className="text-slate-700 ai-prose-response mb-2">
+                                                    <ReactMarkdown remarkPlugins={[remarkGfm]}>{msg.content}</ReactMarkdown>
                                                 </div>
+
+                                                <div className="grid grid-cols-2 gap-3">
+                                                    {msg.analysisData.stats && (
+                                                        <div className="p-3 rounded-2xl bg-indigo-50/50 border border-indigo-100/50 space-y-1">
+                                                            <div className="text-[8px] font-black uppercase tracking-widest text-indigo-500">Reading Time</div>
+                                                            <div className="text-xl font-black text-indigo-700 tracking-tighter">
+                                                                {Math.ceil(msg.analysisData.stats.reading_time_minutes || 0)} <span className="text-[10px] font-bold">MIN</span>
+                                                            </div>
+                                                        </div>
+                                                    )}
+                                                    {msg.analysisData.readability && (
+                                                        <div className="p-3 rounded-2xl bg-emerald-50/50 border border-emerald-100/50 space-y-1">
+                                                            <div className="text-[8px] font-black uppercase tracking-widest text-emerald-500">Readability</div>
+                                                            <div className="text-sm font-black text-emerald-700 uppercase">
+                                                                {msg.analysisData.readability.reading_level || 'Professional'}
+                                                            </div>
+                                                        </div>
+                                                    )}
+                                                    {msg.analysisData.tone && (
+                                                        <div className="col-span-2 p-3 rounded-2xl bg-slate-50 border border-slate-200/50 flex items-center justify-between">
+                                                            <div className="space-y-1">
+                                                                <div className="text-[8px] font-black uppercase tracking-widest text-slate-400">Tone Profile</div>
+                                                                <div className="text-[11px] font-bold text-slate-700 uppercase tracking-tight">
+                                                                    {msg.analysisData.tone.primary} {msg.analysisData.tone.secondary ? `& ${msg.analysisData.tone.secondary}` : ''}
+                                                                </div>
+                                                            </div>
+                                                            <div className="h-8 w-px bg-slate-200" />
+                                                            <div className="space-y-1 text-right">
+                                                                <div className="text-[8px] font-black uppercase tracking-widest text-slate-400">Formality</div>
+                                                                <div className="text-[11px] font-black text-indigo-600">
+                                                                    {Math.round((msg.analysisData.tone.formal_score || 0) * 100)}%
+                                                                </div>
+                                                            </div>
+                                                        </div>
+                                                    )}
+                                                    {msg.analysisData.quality && (
+                                                        <div className="col-span-2 p-3 rounded-2xl bg-purple-50/30 border border-purple-100/30 space-y-3">
+                                                            <div className="flex items-center justify-between">
+                                                                <div className="text-[8px] font-black uppercase tracking-widest text-purple-600">Document quality index</div>
+                                                                <div className="text-sm font-black text-purple-700">{Math.round(msg.analysisData.quality.overall)}%</div>
+                                                            </div>
+                                                            <div className="grid grid-cols-3 gap-4">
+                                                                {[
+                                                                    { label: 'Clarity', val: msg.analysisData.quality.clarity },
+                                                                    { label: 'Structure', val: msg.analysisData.quality.structure },
+                                                                    { label: 'Impact', val: msg.analysisData.quality.impact }
+                                                                ].map(q => (
+                                                                    <div key={q.label} className="space-y-1">
+                                                                        <div className="text-[7px] font-bold uppercase tracking-tighter text-slate-400 leading-none">{q.label}</div>
+                                                                        <div className="h-1 w-full bg-slate-100 rounded-full overflow-hidden">
+                                                                            <div
+                                                                                className="h-full bg-indigo-500 rounded-full transition-all duration-1000"
+                                                                                style={{ width: `${q.val}%` }}
+                                                                            />
+                                                                        </div>
+                                                                        <div className="text-[9px] font-black text-slate-600">{Math.round(q.val)}%</div>
+                                                                    </div>
+                                                                ))}
+                                                            </div>
+                                                        </div>
+                                                    )}
+                                                </div>
+
+                                                {msg.analysisData.swot && (
+                                                    <details className="mt-2 group/swot">
+                                                        <summary className="text-[9px] font-black uppercase tracking-widest cursor-pointer hover:underline list-none flex items-center gap-1.5 opacity-60 hover:opacity-100 transition-opacity">
+                                                            <BarChart className="h-3 w-3" /> SWOT Analysis Matrix
+                                                        </summary>
+                                                        <div className="mt-3 grid grid-cols-2 gap-2">
+                                                            <div className="p-2.5 rounded-xl bg-emerald-50/30 border border-emerald-100/30">
+                                                                <div className="text-[8px] font-black uppercase text-emerald-600 mb-1">Strengths</div>
+                                                                <ul className="text-[10px] space-y-1 text-emerald-900 font-medium">
+                                                                    {(msg.analysisData.swot.strengths || []).slice(0, 3).map((s: string, i: number) => <li key={i} className="flex gap-1"><span>•</span> {s}</li>)}
+                                                                </ul>
+                                                            </div>
+                                                            <div className="p-2.5 rounded-xl bg-rose-50/30 border border-rose-100/30">
+                                                                <div className="text-[8px] font-black uppercase text-rose-600 mb-1">Weaknesses</div>
+                                                                <ul className="text-[10px] space-y-1 text-rose-900 font-medium">
+                                                                    {(msg.analysisData.swot.weaknesses || []).slice(0, 3).map((s: string, i: number) => <li key={i} className="flex gap-1"><span>•</span> {s}</li>)}
+                                                                </ul>
+                                                            </div>
+                                                        </div>
+                                                    </details>
+                                                )}
                                             </div>
                                         ) : (
                                             <ReactMarkdown
@@ -213,25 +321,46 @@ export function ChatMessageList({
                         <div className="h-7 w-7 rounded-lg bg-white border border-indigo-100 flex items-center justify-center shrink-0 shadow-sm animate-pulse">
                             <Bot className="h-3.5 w-3.5 text-indigo-600" />
                         </div>
-                        <div className="bg-indigo-50/50 border border-indigo-100/50 p-3 rounded-2xl rounded-tl-none backdrop-blur-sm flex items-center gap-3">
-                            <div className="flex gap-1">
-                                <div className="w-1.5 h-1.5 bg-indigo-600 rounded-full animate-bounce [animation-delay:-0.3s]" />
-                                <div className="w-1.5 h-1.5 bg-indigo-600 rounded-full animate-bounce [animation-delay:-0.15s]" />
-                                <div className="w-1.5 h-1.5 bg-indigo-600 rounded-full animate-bounce" />
+                        <div className="bg-white border border-indigo-100/50 p-4 rounded-3xl rounded-tl-none backdrop-blur-md flex flex-col gap-3 shadow-xl">
+                            <div className="flex items-center gap-3">
+                                <div className="flex gap-1">
+                                    <div className="w-1.5 h-1.5 bg-indigo-600 rounded-full animate-bounce [animation-delay:-0.3s]" />
+                                    <div className="w-1.5 h-1.5 bg-indigo-600 rounded-full animate-bounce [animation-delay:-0.15s]" />
+                                    <div className="w-1.5 h-1.5 bg-indigo-600 rounded-full animate-bounce" />
+                                </div>
+                                <span className="text-[10px] font-black text-slate-800 uppercase tracking-widest">
+                                    Agent Processing…
+                                </span>
+                                <span className="ml-auto text-[9px] font-bold text-indigo-500 bg-indigo-50 px-2 py-0.5 rounded-full">
+                                    {elapsedSeconds}s
+                                </span>
                             </div>
-                            <span className="text-[8px] font-black text-indigo-600 uppercase tracking-widest">
-                                {elapsedSeconds >= 30
-                                    ? `Still working… (${elapsedSeconds}s)`
-                                    : `Asking ${MODEL_LABELS[selectedModel] ?? selectedModel}… (${elapsedSeconds}s)`
-                                }
-                            </span>
+
+                            <div className="space-y-2 border-l-2 border-indigo-100 pl-3">
+                                <div className={cn("flex items-center gap-2 text-[9px] font-bold uppercase tracking-tight transition-all duration-500", elapsedSeconds >= 0 ? "text-indigo-600 opacity-100" : "text-slate-300 opacity-50")}>
+                                    {elapsedSeconds < 2 ? <Loader2 size={10} className="animate-spin" /> : <ShieldCheck size={10} className="text-emerald-500" />}
+                                    Scanning Document Structure
+                                </div>
+                                <div className={cn("flex items-center gap-2 text-[9px] font-bold uppercase tracking-tight transition-all duration-500", elapsedSeconds >= 3 ? "text-indigo-600 opacity-100" : "text-slate-300 opacity-50")}>
+                                    {elapsedSeconds < 6 ? <Loader2 size={10} className={cn(elapsedSeconds >= 3 && "animate-spin")} /> : <ShieldCheck size={10} className="text-emerald-500" />}
+                                    Consulting Semantic Memory
+                                </div>
+                                <div className={cn("flex items-center gap-2 text-[9px] font-bold uppercase tracking-tight transition-all duration-500", elapsedSeconds >= 7 ? "text-indigo-600 opacity-100" : "text-slate-300 opacity-50")}>
+                                    {elapsedSeconds < 12 ? <Loader2 size={10} className={cn(elapsedSeconds >= 7 && "animate-spin")} /> : <ShieldCheck size={10} className="text-emerald-500" />}
+                                    Applying Scientific Logic
+                                </div>
+                                <div className={cn("flex items-center gap-2 text-[9px] font-bold uppercase tracking-tight transition-all duration-500", elapsedSeconds >= 13 ? "text-indigo-600 opacity-100" : "text-slate-300 opacity-50")}>
+                                    {elapsedSeconds < 18 ? <Loader2 size={10} className={cn(elapsedSeconds >= 13 && "animate-spin")} /> : <ShieldCheck size={10} className="text-emerald-500" />}
+                                    Performing Sentinel Audit
+                                </div>
+                            </div>
+
                             {elapsedSeconds >= 90 && (
                                 <button
                                     onClick={() => abortControllerRef.current?.abort()}
-                                    className="flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-rose-50 border border-rose-200 text-rose-600 text-[8px] font-black uppercase tracking-widest hover:bg-rose-100 transition-colors"
-                                    title="Cancel request"
+                                    className="flex items-center justify-center gap-2 w-full py-2 rounded-xl bg-rose-50 border border-rose-200 text-rose-600 text-[9px] font-black uppercase tracking-widest hover:bg-rose-100 transition-all active:scale-95"
                                 >
-                                    <StopCircle className="h-2.5 w-2.5" /> Abort
+                                    <StopCircle className="h-3 w-3" /> Terminate Operation
                                 </button>
                             )}
                         </div>

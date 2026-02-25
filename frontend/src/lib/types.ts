@@ -7,6 +7,7 @@ export const API_ENDPOINTS = {
   AI_PROCESS_COMMAND: '/api/ai/process-command',
   AI_AUDIT: (docId: string) => `/api/ai/audit/${docId}`,
   AI_HEALTH: '/api/ai/health',
+  AI_SEARCH_GLOBAL: '/api/ai/search/global',
   AI_EDIT_DOCUMENT: '/api/ai/edit-document',
   AI_CHAT_HISTORY: (docId: string) => `/api/ai/chat/${docId}`,
   AI_CHAT_MESSAGE: '/api/ai/chat/message',
@@ -17,6 +18,7 @@ export const API_ENDPOINTS = {
   AI_RESEARCH_TASK: '/api/ai/research-task',
   AI_PLANNER_CREATE: '/api/planner/create-plan',
   AI_SMART_EDIT: '/api/ai/smart-edit',
+  AI_ANALYZE_VISION: '/api/ai/analyze-vision',
   UPLOAD: '/api/upload',
 
   // Documents
@@ -26,6 +28,7 @@ export const API_ENDPOINTS = {
   DOCUMENTS_UPDATE: (docId: string) => `/api/documents/${docId}`,
   DOCUMENTS_DELETE: (docId: string) => `/api/documents/${docId}`,
   DOCUMENTS_INDEX: (docId: string) => `/api/documents/${docId}/index`,
+  DOCUMENTS_CLEAR_INDEX: (docId: string) => `/api/documents/${docId}/clear-index`,
   DOCUMENTS_RAG_STATUS: (docId: string) => `/api/documents/${docId}/rag-status`,
   DOCUMENTS_GENERATE_IMAGE: (docId: string) => `/api/documents/${docId}/generate-image`,
   DOCUMENTS_VERSIONS: (docId: string) => `/api/documents/${docId}/versions`,
@@ -36,6 +39,7 @@ export const API_ENDPOINTS = {
   DOCUMENTS_SHARE: (docId: string) => `/api/documents/${docId}/share`,
   DOCUMENTS_TRASH: '/api/documents/trash',
   DOCUMENTS_UNDELETE: (docId: string) => `/api/documents/${docId}/undelete`,
+  DOCUMENTS_PIN: (docId: string) => `/api/documents/${docId}/pin`,
 
   // Health
   HEALTH: '/health',
@@ -55,6 +59,7 @@ export interface Document {
   id: string;
   elements: DocumentElement[];
   metadata: Record<string, any>;
+  is_pinned?: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -93,7 +98,24 @@ export interface EditInstruction {
   changes: Record<string, any>;
   preserve_content: boolean;
   explanation: string;
-  confidence: number;
+}
+
+// Global Search Types
+export interface GlobalSearchRequest {
+  query: string;
+  limit?: number;
+}
+
+export interface GlobalSearchResult {
+  doc_id: string;
+  title: string;
+  snippet: string;
+  score: number;
+}
+
+export interface GlobalSearchResponse {
+  results: GlobalSearchResult[];
+  total: number;
 }
 
 export interface GenerateContentRequest {
@@ -104,6 +126,7 @@ export interface GenerateContentRequest {
   doc_type: string;
   context?: string;
   doc_id?: string;
+  model?: string;
 }
 
 export interface GenerateContentResponse {
@@ -136,9 +159,12 @@ export interface RAGChatResponse {
 export interface DocumentListItem {
   id: string;
   title: string;
+  is_pinned?: boolean;
   created_at: string;
   updated_at: string;
   elements_count: number;
+  last_ai_action?: string;
+  last_ai_at?: string;
 }
 
 // Health check response
@@ -331,6 +357,7 @@ export interface SmartEditResponse {
   message: string;
   answer?: string;
   append_mode?: boolean;
+  reviewer_feedback?: string;
 }
 
 // Planner Types
@@ -343,6 +370,8 @@ export interface PlanStep {
 
 export interface PlannerRequest {
   instruction: string;
+  doc_id?: string;
+  html?: string;
   model?: string;
 }
 
@@ -356,4 +385,18 @@ export interface ReviewResponse {
   score: number;
   feedback: string;
   improvement_suggestions?: string;
+}
+export interface VisionAnalyzeRequest {
+  doc_id: string;
+  image_data: string;
+  instruction?: string;
+  model?: string;
+  image_mime_type?: string;
+}
+
+export interface VisionAnalyzeResponse {
+  action_type: 'html_update' | 'answer' | 'clarify';
+  html?: string;
+  message: string;
+  answer?: string;
 }

@@ -88,41 +88,92 @@ class RAGService:
             self._available = False
 
     # ── HTML text extraction ──────────────────────────────────────────────────
+    import re as _re
 
     def _extract_text(self, html: str) -> str:
-        """Strip HTML tags using BeautifulSoup, preserving whitespace."""
+        """Strip HTML tags with structure preservation (newlines for blocks)."""
         soup = BeautifulSoup(html, "html.parser")
-        return soup.get_text(separator=" ", strip=True)
+        
+        # Ensure block-level elements have spacing
+        for tag in ['p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'div', 'li', 'blockquote', 'tr']:
+            for node in soup.find_all(tag):
+                node.insert_before('\n\n')
+                node.insert_after('\n\n')
+
+        text = soup.get_text(separator=" ")
+        # Condense whitespace but preserve double newlines
+        text = _re.sub(r'[ \t]+', ' ', text)
+        text = _re.sub(r'\n\s*\n', '\n\n', text)
+        return text.strip()
 
     # ── Chunking ──────────────────────────────────────────────────────────────
 
     def _chunk_text(self, text: str, doc_id: str) -> List[DocumentChunk]:
         """
-        Sliding-window chunking.
-        Produces chunks of RAG_CHUNK_SIZE chars with RAG_CHUNK_OVERLAP overlap.
+        Recursive character splitting.
+        Tries to split by [double-newlines, newlines, sentences, spaces] in order.
         """
+        raw_chunks = self._recursive_split(text, ["\n\n", "\n", ". ", " "], RAG_CHUNK_SIZE)
+        
         chunks: List[DocumentChunk] = []
-        start = 0
-        idx = 0
-        while start < len(text):
-            end = min(start + RAG_CHUNK_SIZE, len(text))
-            chunk_text = text[start:end].strip()
-            if chunk_text:
-                chunks.append(DocumentChunk(
-                    chunk_id=f"{doc_id}_chunk_{idx}",
-                    element_id=doc_id,
-                    element_type="text_chunk",
-                    content=chunk_text,
-                    metadata={
-                        "doc_id": doc_id,
-                        "chunk_index": idx,
-                        "start_char": start,
-                        "end_char": end,
-                    },
-                ))
-                idx += 1
-            start += RAG_CHUNK_SIZE - RAG_CHUNK_OVERLAP
+        for idx, chunk_text in enumerate(raw_chunks):
+            content = chunk_text.strip()
+            if not content:
+                continue
+                
+            chunks.append(DocumentChunk(
+                chunk_id=f"{doc_id}_chunk_{idx}",
+                element_id=doc_id,
+                element_type="text_chunk",
+                content=content,
+                metadata={
+                    "doc_id": doc_id,
+                    "chunk_index": idx,
+                    "length": len(content),
+                },
+            ))
         return chunks
+
+    def _recursive_split(self, text: str, separators: List[str], max_size: int) -> List[str]:
+        """Recursively splits text using the best available separator."""
+        if len(text) <= max_size:
+            return [text]
+
+        # Find the highest-priority separator that actually exists in this block
+        current_sep = None
+        remaining_seps = []
+        for i, sep in enumerate(separators):
+            if sep in text:
+                current_sep = sep
+                remaining_seps = separators[i+1:]
+                break
+        
+        if not current_sep:
+            # Hard cutoff if no separators found
+            return [text[:max_size]] + self._recursive_split(text[max_size:], separators, max_size)
+
+        parts = text.split(current_sep)
+        final_chunks = []
+        current_buffer = ""
+
+        for part in parts:
+            # If a single part is still too big, recurse it with remaining separators
+            if len(part) > max_size:
+                if current_buffer:
+                    final_chunks.append(current_buffer)
+                    current_buffer = ""
+                final_chunks.extend(self._recursive_split(part, remaining_seps, max_size))
+            elif len(current_buffer) + len(part) + len(current_sep) <= max_size:
+                current_buffer += (current_sep if current_buffer else "") + part
+            else:
+                if current_buffer:
+                    final_chunks.append(current_buffer)
+                current_buffer = part
+
+        if current_buffer:
+            final_chunks.append(current_buffer)
+        
+        return final_chunks
 
     # ── Indexing ──────────────────────────────────────────────────────────────
 
@@ -211,20 +262,85 @@ class RAGService:
             )
 
             chunks: List[DocumentChunk] = []
+            query_tokens = set(query.lower().split())
+
             for i, chunk_id in enumerate(results["ids"][0]):
-                score = 1.0 - results["distances"][0][i]  # cosine similarity (0–1)
+                content = results["documents"][0][i]
+                vector_score = 1.0 - results["distances"][0][i]  # cosine similarity
+                
+                # Re-ranking heuristic: density of query terms in the chunk
+                content_lower = content.lower()
+                matches = sum(1 for token in query_tokens if token in content_lower)
+                keyword_score = matches / len(query_tokens) if query_tokens else 0
+                
+                # Hybrid Score: 70% vector, 30% keyword density
+                final_score = (vector_score * 0.7) + (keyword_score * 0.3)
+
                 chunks.append(DocumentChunk(
                     chunk_id=chunk_id,
                     element_id=doc_id,
                     element_type="text_chunk",
-                    content=results["documents"][0][i],
+                    content=content,
                     metadata=results["metadatas"][0][i],
-                    score=score,
+                    score=final_score,
                 ))
+
+            # Re-sort by hybrid score
+            chunks.sort(key=lambda x: x.score, reverse=True)
             return chunks
 
         except Exception as e:
             logger.warning(f"⚠️  Retrieval failed for {doc_id}: {e}")
+            return []
+
+    def global_search(
+        self,
+        query: str,
+        limit: int = 10,
+    ) -> List[DocumentChunk]:
+        """
+        Search across all indexed documents for the most relevant chunks.
+        """
+        if not self._available:
+            return []
+
+        try:
+            query_embedding = self._embed_model.encode([query]).tolist()[0]
+
+            results = self._collection.query(
+                query_embeddings=[query_embedding],
+                n_results=min(limit, max(1, self._collection.count())),
+                include=["documents", "metadatas", "distances"],
+            )
+
+            chunks: List[DocumentChunk] = []
+            query_tokens = set(query.lower().split())
+
+            for i, chunk_id in enumerate(results["ids"][0]):
+                content = results["documents"][0][i]
+                doc_id = results["metadatas"][0][i].get("doc_id")
+                vector_score = 1.0 - results["distances"][0][i]
+                
+                content_lower = content.lower()
+                matches = sum(1 for token in query_tokens if token in content_lower)
+                keyword_score = matches / len(query_tokens) if query_tokens else 0
+                
+                final_score = (vector_score * 0.7) + (keyword_score * 0.3)
+
+                chunks.append(DocumentChunk(
+                    chunk_id=chunk_id,
+                    element_id=doc_id,
+                    element_type="text_chunk",
+                    content=content,
+                    metadata=results["metadatas"][0][i],
+                    score=final_score,
+                ))
+
+            chunks.sort(key=lambda x: x.score, reverse=True)
+            return chunks
+
+        except Exception as e:
+            logger.warning(f"⚠️  Global search failed: {e}")
             return []
 
     def get_index_info(self, doc_id: str) -> Dict[str, Any]:

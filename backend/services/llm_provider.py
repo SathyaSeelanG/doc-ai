@@ -153,6 +153,62 @@ class LLMProvider:
             )
         raise RuntimeError(f"LLM call failed after {max_retries} attempts")
 
+    async def stream_complete(
+        self,
+        *,
+        system: str,
+        user: str,
+        model: str = "groq",
+        temperature: float = 0.3,
+        max_tokens: int = 2048,
+    ):
+        """
+        Async generator for token streaming.
+        Yields tokens as they arrive.
+        """
+        use_gemini = model in GEMINI_MODEL_MAP and self._gemini_available
+        
+        if use_gemini:
+            gemini_model_name = GEMINI_MODEL_MAP[model]
+            config = genai_types.GenerateContentConfig(
+                system_instruction=system,
+                temperature=temperature,
+                max_output_tokens=max_tokens,
+            )
+            try:
+                for chunk in self._gemini_client.models.generate_content_stream(
+                    model=gemini_model_name,
+                    contents=user,
+                    config=config
+                ):
+                    if chunk.text:
+                        yield chunk.text
+            except Exception as e:
+                logger.error(f"❌ Gemini stream failed: {e}")
+                raise
+        else:
+            if self.groq_client is None:
+                raise RuntimeError("Groq client not initialized")
+            
+            try:
+                # Groq streaming
+                stream = self.groq_client.chat.completions.create(
+                    messages=[
+                        {"role": "system", "content": system},
+                        {"role": "user",   "content": user},
+                    ],
+                    model=self.groq_model,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    stream=True,
+                )
+                for chunk in stream:
+                    if chunk.choices[0].delta.content:
+                        yield chunk.choices[0].delta.content
+            except Exception as e:
+                logger.error(f"❌ Groq stream failed: {e}")
+                raise
+
     # ── Private helpers ────────────────────────────────────────────────────────
 
     def _groq_complete(
@@ -181,6 +237,54 @@ class LLMProvider:
 
         response = self.groq_client.chat.completions.create(**kwargs)
         return response.choices[0].message.content
+
+    async def vision_complete(
+        self,
+        *,
+        system: str,
+        user: str,
+        image_data: str,  # base64 encoded image
+        image_mime_type: str = "image/png",
+        model: str = "gemini-flash",
+        temperature: float = 0.3,
+        max_tokens: int = 2048,
+        json_mode: bool = False,
+    ) -> str:
+        """
+        Multimodal completion (Text + Image).
+        """
+        if not self._gemini_available or not self._gemini_client:
+            raise RuntimeError("Gemini client not initialized or API key missing")
+
+        gemini_model_name = GEMINI_MODEL_MAP.get(model, GEMINI_MODEL_MAP["gemini-flash"])
+        
+        config_kwargs: dict = dict(
+            system_instruction=system,
+            temperature=temperature,
+            max_output_tokens=max_tokens,
+        )
+        if json_mode:
+            config_kwargs["response_mime_type"] = "application/json"
+
+        # Construct multimodal content
+        contents = [
+            google_genai.types.Content(
+                parts=[
+                    google_genai.types.Part.from_bytes(
+                        data=image_data,
+                        mime_type=image_mime_type
+                    ),
+                    google_genai.types.Part.from_text(text=user)
+                ]
+            )
+        ]
+
+        response = self._gemini_client.models.generate_content(
+            model=gemini_model_name,
+            contents=contents,
+            config=google_genai.types.GenerateContentConfig(**config_kwargs),
+        )
+        return response.text
 
     def _gemini_complete(
         self,

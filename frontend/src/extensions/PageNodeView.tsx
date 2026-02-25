@@ -100,6 +100,17 @@ export const PageNodeView = (props: NodeViewProps) => {
                     {processText(footer)}
                 </div>
             </div>
+            {/* Auto page number — bottom-right margin, outside content area */}
+            <div
+                className="absolute select-none pointer-events-none text-[10px] font-semibold text-slate-300 tabular-nums print:text-slate-500"
+                style={{
+                    right: `${Math.max(pageSettings.margins.right / 3, 5)}mm`,
+                    bottom: `${Math.max(pageSettings.margins.bottom / 3, 5)}mm`,
+                }}
+                aria-hidden="true"
+            >
+                {pageIndex}
+            </div>
         </NodeViewWrapper>
     );
 };

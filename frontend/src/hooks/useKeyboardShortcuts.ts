@@ -1,10 +1,12 @@
 import { useEffect } from 'react';
 
 interface ShortcutCallbacks {
+    onCommandPalette: () => void;
     onFindReplace: () => void;
     onAIToggle?: () => void;
-    onFocusMode?: () => void;
     onOutlineToggle?: () => void;
+    onPlannerToggle?: () => void;
+    onMemoryClear?: () => void;
     onShortcutsHelp?: () => void;
 }
 
@@ -13,23 +15,32 @@ interface ShortcutCallbacks {
  * All shortcuts are cleaned up on unmount.
  *
  * Registered shortcuts:
+ *  Ctrl/Cmd + K         → Command Palette
  *  Ctrl/Cmd + F         → Find & Replace
  *  Ctrl/Cmd + Shift + A → Toggle AI Sidebar
- *  Ctrl/Cmd + Shift + F → Toggle Focus Mode
  *  Ctrl/Cmd + Shift + O → Toggle Outline Panel
  *  Ctrl/Cmd + /         → Keyboard Shortcuts Help
  */
 export function useKeyboardShortcuts({
+    onCommandPalette,
     onFindReplace,
     onAIToggle,
-    onFocusMode,
     onOutlineToggle,
+    onPlannerToggle,
+    onMemoryClear,
     onShortcutsHelp,
 }: ShortcutCallbacks) {
     useEffect(() => {
         const handleKeyDown = (e: KeyboardEvent) => {
             const mod = e.ctrlKey || e.metaKey;
             if (!mod) return;
+
+            // Ctrl/Cmd + K — command palette (intercept before browser bookmark shortcut)
+            if (e.key === 'k' && !e.shiftKey) {
+                e.preventDefault();
+                onCommandPalette();
+                return;
+            }
 
             if (e.key === 'f' && !e.shiftKey) {
                 e.preventDefault();
@@ -43,13 +54,17 @@ export function useKeyboardShortcuts({
                         e.preventDefault();
                         onAIToggle?.();
                         break;
-                    case 'f':
-                        e.preventDefault();
-                        onFocusMode?.();
-                        break;
                     case 'o':
                         e.preventDefault();
                         onOutlineToggle?.();
+                        break;
+                    case 'p':
+                        e.preventDefault();
+                        onPlannerToggle?.();
+                        break;
+                    case 'l':
+                        e.preventDefault();
+                        onMemoryClear?.();
                         break;
                 }
                 return;
@@ -61,7 +76,7 @@ export function useKeyboardShortcuts({
             }
         };
 
-        window.addEventListener('keydown', handleKeyDown);
-        return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [onFindReplace, onAIToggle, onFocusMode, onOutlineToggle, onShortcutsHelp]);
+        document.addEventListener('keydown', handleKeyDown);
+        return () => document.removeEventListener('keydown', handleKeyDown);
+    }, [onCommandPalette, onFindReplace, onAIToggle, onOutlineToggle, onShortcutsHelp]);
 }

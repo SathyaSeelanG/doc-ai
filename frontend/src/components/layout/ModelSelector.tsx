@@ -1,7 +1,7 @@
 interface ModelSelectorProps {
     selectedModel: string;
     onSelect: (model: string) => void;
-    activeTab: 'write' | 'chat';
+    activeTab: 'write' | 'chat' | 'activity';
 }
 
 export function ModelSelector({ selectedModel, onSelect, activeTab }: ModelSelectorProps) {
